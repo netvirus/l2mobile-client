@@ -1,0 +1,592 @@
+using System.Buffers.Binary;
+using System.Net.Sockets;
+
+namespace L2Net;
+
+// Game connection to L2Server (port 7777) as the GoD Awakening client (revision 414, the server's native layouts).
+// Port of L2Bot/l2bot/game.py. Client packets (L2Server/src/UserSocket.cpp L2_BIND_PACKET):
+//   0x0e Version "d revision, b[256] client file key, d crc"; 0x2b Login; 0x12 CharacterSelect; 0x11 EnterWorld;
+//   0x0f MoveToLocation; 0x1f Action; 0x01 Attack; 0x39 MagicSkillUse; 0x49 Say2; 0xb1 NetPing; 0x3a Appearing.
+
+public sealed class GameException : Exception
+{
+    public GameException(string message) : base(message) { }
+}
+
+/// <summary>A character of the selection screen: appearance and worn items come with the list.</summary>
+public sealed record CharacterSlot(int Slot, string Name, int Id, int Level, int Class, int Sex = 0, int Race = 0, int Face = 0,
+    int HairStyle = 0, int HairColor = 0, int[]? Items = null, int DeleteTime = 0, double Hp = 0, double MaxHp = 0, double Mp = 0,
+    double MaxMp = 0, long Sp = 0, double ExpPercent = 0, int Vitality = 0, int Karma = 0);
+
+/// <summary>A class the server lets a new character start with (NewCharacter 0x0D): the race and the stat limits
+/// (STR, DEX, CON, INT, WIT, MEN: maximum, recommended, minimum).</summary>
+public sealed record ClassTemplate(int Race, int Class, int[] Stats)
+{
+    public int Recommended(int stat) => Stats[stat * 3 + 1];
+}
+
+public sealed class GameClient : IDisposable
+{
+    /// <summary>Revision sent in VersionCheck. 4140 = the GoD 414 layouts and the mobile client kind on our server
+    /// (extra packets such as ExMobileSetEnchant); a server without that kind refuses it and the client retries with
+    /// 414 (see <see cref="RevisionRefused"/>).</summary>
+    public static int ClientRevision = 4140;
+    public const int GodRevision = 414;
+
+    // L2Server InitClientDecryptionKey: the 256-byte client file key the real client sends in Version (from the bot).
+    private const string EncryptedClientKey =
+        "97df398472ddf737ef0a0cd17e8d172f0fef1661a38a8ae1d6e829bc1c6e4c3cfc19292dda9ef90175e46e7394a18850" +
+        "b6417d03be6eea274d3ed1dde5b5d7bde72cc0a0b71d03608655633881793a02c9a67d9ef2b45eb7c08d4be329083ce" +
+        "450e68f7867b6749314d40511d09bc5744551baa86a89dc38123dc1668fd72d83";
+
+    public static readonly byte[] ClientKey = EncryptedClientKey.Select((ch, i) => (byte)(ch ^ "00000035"[i % 8])).ToArray();
+
+    /// <summary>Client language sent at login: the server answers with its HTML of that language (8 Russian, 1 English).</summary>
+    public static int Language = 8;
+
+    public const int SayAll = 0, SayShout = 1, SayTell = 2, SayParty = 3, SayClan = 4;
+
+    private readonly TcpClient _tcp;
+    private readonly NetworkStream _stream;
+    private readonly object _sendLock = new();
+    private GameCipher? _in, _out;
+    private Thread? _reader;
+    private volatile bool _running;
+
+    public GameClient(string host, int port, LoginResult login, string account)
+    {
+        Login = login;
+        Account = account;
+        _tcp = new TcpClient { ReceiveTimeout = 30000, SendTimeout = 15000, NoDelay = true };
+        _tcp.Connect(host, port);
+        _stream = _tcp.GetStream();
+    }
+
+    public LoginResult Login { get; }
+    public string Account { get; }
+    public Protocol Protocol { get; set; } = Protocol.LoadEmbedded();
+    public World World { get; private set; } = new();
+
+    /// <summary>Raised on the reader thread when the server returned to the character selection (after Restart).</summary>
+    public event Action? ReturnedToLobby;
+
+    /// <summary>The client's "Перезапуск": back to the character selection on the same connection.</summary>
+    public void Restart() => Send(new PacketWriter(0x57).ToArray());
+    public List<CharacterSlot> Characters { get; } = new();
+    public bool Running => _running;
+
+    /// <summary>Raised on the reader thread for every server packet after the world was updated.</summary>
+    public event Action<Packet, byte[]>? PacketReceived;
+    public event Action<string>? Disconnected;
+
+    public void Dispose()
+    {
+        _running = false;
+        _tcp.Dispose();
+    }
+
+    private byte[] Receive()
+    {
+        var head = Net.ReadExact(_stream, 2);
+        int size = BinaryPrimitives.ReadUInt16LittleEndian(head);
+        var body = Net.ReadExact(_stream, size - 2);
+        _in?.Decrypt(body);
+        return body;
+    }
+
+    public void Send(byte[] body)
+    {
+        lock (_sendLock)
+        {
+            _out?.Encrypt(body);
+            var frame = new byte[body.Length + 2];
+            BinaryPrimitives.WriteUInt16LittleEndian(frame, (ushort)frame.Length);
+            body.CopyTo(frame, 2);
+            try { _stream.Write(frame); }
+            catch (Exception e) when (_running && e is System.IO.IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+            {
+                // the connection dropped (broken pipe): not a crash. Closing the socket ends the reader, which raises Disconnected
+                // and starts the automatic reconnect.
+                World.DebugLog?.Invoke("send failed: " + e.Message);
+                try { _tcp.Close(); } catch (Exception) { }
+            }
+        }
+    }
+
+    /// <summary>Version, key, login: fills Characters (the selection screen).</summary>
+    public void Connect()
+    {
+        Send(new PacketWriter(0x0E).D(ClientRevision).B(ClientKey).D(0).ToArray());
+        PacketReader r;
+        try { r = new PacketReader(Receive()); }
+        catch (Exception) when (ClientRevision != GodRevision) { throw new RevisionRefused(ClientRevision); }   // dropped instead of a refusal
+        if (r.C() != 0x2E) throw new GameException("expected VersionCheck");
+        if (r.C() != 1)
+        {
+            if (ClientRevision != GodRevision) throw new RevisionRefused(ClientRevision);
+            throw new GameException($"server refused client revision {ClientRevision}");
+        }
+        var key = r.B(8);
+        _in = new GameCipher(key);
+        _out = new GameCipher(key);
+
+        // Country code 8 = Russian: the server answers with html_RUSSIA.
+        Send(new PacketWriter(0x2B).S(Account).D(Login.Uid).D(Login.OneTimeKey).D(Login.Uid).D(Login.LoginKey)
+            .D(Language).Q(0).D(0).ToArray());
+        ReadCharacters(Protocol.Decode(WaitFor(0x09)));
+    }
+
+    private void ReadCharacters(Packet list)
+    {
+        Characters.Clear();
+        int slot = 0;
+        foreach (var row in list.FirstList())
+        {
+            int Num(string key) => (int)(Protocol.AsLong(row.GetValueOrDefault(key)) ?? 0);
+            double Dbl(string key) => row.GetValueOrDefault(key) is { } v ? (v is double d ? d : Protocol.AsLong(v) ?? 0) : 0;
+            var items = row.GetValueOrDefault("Paperdoll") is List<object> worn
+                ? worn.Select(v => (int)(Protocol.AsLong(v) ?? 0)).Where(i => i > 0).ToArray() : Array.Empty<int>();
+            Characters.Add(new CharacterSlot(slot++, row.GetValueOrDefault("Name") as string ?? "", Num("Character ID"), Num("Level"),
+                Num("Class"), Num("Sex"), Num("Race"), Num("Face"), Num("Hair style"), Num("Hair color"), items, Num("Deletion time"),
+                Dbl("HP"), Dbl("Max HP"), Dbl("MP"), Dbl("Max MP"), Num("SP"), Dbl("Level percent") * 100, Num("Vitality"), Num("Karma")));
+        }
+        MaxCharacters = (int)list.Long("Max character count", 7);
+        if (!list.Ok) throw new GameException($"CharacterSelectionInfo layout mismatch: {list.Error}");
+    }
+
+    /// <summary>Character slots of the account (from the selection list).</summary>
+    public int MaxCharacters { get; private set; } = 7;
+    /// <summary>The classes a new character can start with (RequestTemplates).</summary>
+    public List<ClassTemplate> Templates { get; } = new();
+
+    private byte[] WaitAny(int timeoutMs, params int[] opcodes)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            var body = Receive();
+            if (body.Length > 0 && Array.IndexOf(opcodes, body[0]) >= 0) return body;
+            if (body.Length > 0 && body[0] == 0xD9) Pong(body);
+        }
+        throw new GameException("timeout waiting for the server");
+    }
+
+    /// <summary>NewCharacter (0x13): the classes and stat limits of a new character (answer 0x0D: "cd" count, then per class
+    /// "dd" race, class and 18 stats: STR DEX CON INT WIT MEN as maximum, recommended, minimum).</summary>
+    public void RequestTemplates()
+    {
+        Send(new PacketWriter(0x13).ToArray());
+        var body = WaitAny(15000, 0x0D, 0x0E);
+        if (body[0] == 0x0E) throw new GameException("the server does not allow creating characters now");
+        var r = new PacketReader(body, 1);
+        int count = r.D();
+        Templates.Clear();
+        for (int i = 0; i < count; i++)
+        {
+            int race = r.D(), cls = r.D();
+            var stats = new int[18];
+            for (int k = 0; k < 18; k++) stats[k] = r.D();
+            Templates.Add(new ClassTemplate(race, cls, stats));
+        }
+    }
+
+    /// <summary>CharacterCreate (0x0C). Returns 0 when created (the list Characters is renewed) or the server's reason:
+    /// 1 too many characters, 2 the name is taken, 3 too long, 4 forbidden characters, 5 creation is closed, 7 mixed
+    /// alphabets, 8 no free slot, 0 anything else.</summary>
+    public int CreateCharacter(string name, int race, int sex, int cls, int hairStyle, int hairColor, int face, ClassTemplate t)
+    {
+        // the server takes the recommended stats of the class itself; the fields must be inside the limits
+        Send(new PacketWriter(0x0C).S(name).D(race).D(sex).D(cls).D(t.Recommended(3)).D(t.Recommended(0)).D(t.Recommended(2))
+            .D(t.Recommended(5)).D(t.Recommended(1)).D(t.Recommended(4)).D(hairStyle).D(hairColor).D(face).ToArray());
+        var body = WaitAny(30000, 0x0F, 0x10);
+        if (body[0] == 0x10) return body.Length >= 5 ? new PacketReader(body, 1).D() : 0;
+        ReadCharacters(Protocol.Decode(WaitAny(30000, 0x09)));
+        return 0;
+    }
+
+    /// <summary>CharacterDelete (0x0D): the server answers 0x1D and sends the list again, or 0x1E.</summary>
+    public bool DeleteCharacter(int slot)
+    {
+        Send(new PacketWriter(0x0D).D(slot).ToArray());
+        var body = WaitAny(30000, 0x1D, 0x1E);
+        if (body[0] == 0x1E) return false;
+        ReadCharacters(Protocol.Decode(WaitAny(30000, 0x09)));
+        return true;
+    }
+
+    /// <summary>Select a character and enter the world; the reader thread starts and UserInfo fills World.Me.</summary>
+    public void EnterWorld(int slot, int timeoutMs = 30000)
+    {
+        Send(new PacketWriter(0x12).D(slot).H(0).D(0).D(0).D(0).ToArray());
+        var selected = Protocol.Decode(WaitFor(0x0B));
+        World.Me.Name = selected.Str("Name");
+        World.Me.X = (int)selected.Long("Location X");
+        World.Me.Y = (int)selected.Long("Location Y");
+        World.Me.Z = (int)selected.Long("Location Z");
+        Send(new PacketWriter(0x11).B(new byte[104]).ToArray());
+        _tcp.ReceiveTimeout = 0;
+        _running = true;
+        _reader = new Thread(ReadLoop) { IsBackground = true, Name = "l2net-reader" };
+        _reader.Start();
+        if (!World.InWorld.Wait(timeoutMs)) throw new GameException("no UserInfo within 30 s after EnterWorld");
+    }
+
+    private byte[] WaitFor(int opcode, int timeoutMs = 30000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            var body = Receive();
+            if (body.Length > 0 && body[0] == opcode) return body;
+            if (body.Length > 0 && body[0] == 0xD9) Pong(body);
+        }
+        throw new GameException($"timeout waiting for opcode 0x{opcode:x2}");
+    }
+
+    private void ReadLoop()
+    {
+        string reason = "closed";
+        try
+        {
+            while (_running)
+            {
+                var body = Receive();
+                if (body.Length == 0) continue;
+                Dispatch(body);
+            }
+        }
+        catch (Exception e)
+        {
+            reason = e.Message;
+        }
+        finally
+        {
+            bool wasRunning = _running;
+            _running = false;
+            if (wasRunning) Disconnected?.Invoke(reason);
+        }
+    }
+
+    private void Dispatch(byte[] body)
+    {
+        // debug: every packet for a while after a test action (L2_ACTION)
+        if (World.TraceUntil > DateTime.Now) World.AttackLog?.Invoke($"{DateTime.Now:HH:mm:ss.fff} trace {Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 48)))} len={body.Length}");
+        // ExMobileSetEnchant (FE 0F01, 'chdd': player object id, armor set enchant), sent only to the mobile client
+        // kind (revision 4140): the set glow of other players
+        if (body.Length >= 11 && body[0] == 0xFE && body[1] == 0x01 && body[2] == 0x0F)
+        {
+            int oid = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(3)), set = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(7));
+            lock (World.Sync) { World.SetEnchants[oid] = set; if (World.Objects.TryGetValue(oid, out var who)) who.SetEnchant = set; }
+            return;
+        }
+        if (body[0] == 0x33) { try { World.OnHfAttack(body); return; } catch (Exception) { } }
+        if (body[0] == 0xB6) { try { World.OnHfPetStatus(body); return; } catch (Exception) { } }
+        if (body[0] == 0xB7) { try { World.OnPetDelete(body); return; } catch (Exception) { } }
+        // skill enchanting: FE 2A ExEnchantSkillInfo, FE 5E ExEnchantSkillInfoDetail, FE A7 ExEnchantSkillResult
+        if (body.Length >= 4 && body[0] == 0xFE && body[2] == 0x00 && body[1] is 0x2A or 0x5E or 0xA7) { try { World.OnEnchantSkill(body); return; } catch (Exception) { } }
+        // FE F9 ExAcquirableSkillListByClass: the skills the character can learn (the GoD skill tab); the server pushes it at login, learning and level up
+        if (body.Length >= 7 && body[0] == 0xFE && body[1] == 0xF9 && body[2] == 0x00) { try { World.OnLearnableSkills(body); return; } catch (Exception) { } }
+        if (body[0] == 0xA6) { try { World.OnTutorial(body); return; } catch (Exception) { } }   // TutorialShowHtml: .premium and the other voiced commands' windows
+        if (body[0] == 0xF3) { try { World.OnConfirmDlg(body); return; } catch (Exception e) { World.AttackLog?.Invoke($"confirm fail {e.Message} raw={Convert.ToHexString(body)}"); } }
+        if (body[0] == 0x62) { try { World.OnSystemMessage(body); return; } catch (Exception e) { World.AttackLog?.Invoke($"sysmsg fail {e.Message} raw={Convert.ToHexString(body)}"); } }
+        if (body[0] == 0x21) World.AttackLog?.Invoke($"{DateTime.Now:HH:mm:ss.fff} invupd raw={Convert.ToHexString(body)}");
+        if (body[0] is 0xA2 or 0xBF or 0xE1 && body.Length >= 7) { try { World.OnStoreMsg(body, 1); return; } catch (Exception) { } }
+        if (body.Length >= 9 && body[0] == 0xFE && body[1] == 0x80 && body[2] == 0x00) { try { World.OnStoreMsg(body, 3); return; } catch (Exception) { } }
+        if (body.Length >= 15 && body[0] == 0xFE && body[1] == 0x84 && body[2] == 0x00) { try { World.OnBookmarks(body); return; } catch (Exception) { } }
+        if (body[0] == 0x9C && body.Length >= 9) { try { World.OnPartyRooms(body); return; } catch (Exception) { } }
+        // ExAskCoupleAction (FE BB 'dd'): a couple social (dance for two...) asked of me: action, who asks
+        if (body.Length >= 11 && body[0] == 0xFE && body[1] == 0xBB && body[2] == 0x00)
+        {
+            int action = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(3)), asker = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(7));
+            lock (World.Sync) World.Invite = ($"couple:{action}:{asker}", World.Objects.TryGetValue(asker, out var who) ? who.Name : "?", World.Invite.Version + 1);
+            return;
+        }
+        if (body[0] == 0x54) { try { World.OnSkillLaunched(body); return; } catch (Exception e) { World.AttackLog?.Invoke($"launched fail {e.Message} raw={Convert.ToHexString(body)}"); } }
+        if (body[0] == 0xB2)
+        {
+            // PetInfo comes in the HF form, which the 414 table misreads (shifted fields): read it by the server's format
+            try { World.OnHfPetInfo(body); return; } catch (Exception) { }
+        }
+        var packet = Protocol.Decode(body);
+        World.OnPacket(packet);
+        switch (body[0])
+        {
+            case 0xD9:
+                Pong(body);
+                break;
+            case 0x09: // CharacterSelectionInfo after Restart: leave the world, the selection is shown again
+                ReadCharacters(packet);
+                _running = false;
+                World = new World();
+                ReturnedToLobby?.Invoke();
+                return;
+            case 0x22: // TeleportToLocation of me: show the character at the new place.
+                if (packet.Long("Actor OID") == World.Me.ObjectId) Send(new PacketWriter(0x3A).ToArray());
+                break;
+        }
+        PacketReceived?.Invoke(packet, body);
+    }
+
+    private void Pong(byte[] body) => Send(new PacketWriter(0xB1).D(new PacketReader(body, 1).D()).D(0).D(0).ToArray());
+
+    // ------------------------------------------------------------------ actions
+    public void MoveTo(int x, int y, int z) =>
+        Send(new PacketWriter(0x0F).D(x).D(y).D(z).D(World.Me.X).D(World.Me.Y).D(World.Me.Z).D(1).ToArray());
+
+    public void Say(string text, int type = SayAll) => Send(new PacketWriter(0x49).S(text).D(type).ToArray());
+
+    public void Tell(string target, string text) => Send(new PacketWriter(0x49).S(text).D(SayTell).S(target).ToArray());
+
+    /// <summary>Select (first click) or interact / attack (second click).</summary>
+    public void Action(int objectId, bool shift = false) =>
+        Send(new PacketWriter(0x1F).D(objectId).D(World.Me.X).D(World.Me.Y).D(World.Me.Z).C(shift ? 1 : 0).ToArray());
+
+    public void Attack(int objectId, bool force = false) =>
+        Send(new PacketWriter(0x01).D(objectId).D(World.Me.X).D(World.Me.Y).D(World.Me.Z).C(force ? 1 : 0).ToArray());
+
+    public void UseSkill(int skillId, bool ctrl = false, bool shift = false) =>
+        Send(new PacketWriter(0x39).D(skillId).D(ctrl ? 1 : 0).C(shift ? 1 : 0).ToArray());
+
+    /// <summary>NPC shop: buy (RequestBuyItem 0x40: d token, d n, rows d item, Q count), sell (0x37: d token, d n, rows d oid, d item,
+    /// Q count), buy back (D0 75: d token, d n, d index each), close the window (D0 76).</summary>
+    public void ShopBuy(int token, IReadOnlyList<(int Item, long Count)> rows)
+    {
+        var w = new PacketWriter(0x40).D(token).D(rows.Count);
+        foreach (var (item, count) in rows) w.D(item).Q(count);
+        Send(w.ToArray());
+    }
+
+    public void ShopSell(int token, IReadOnlyList<(int ObjectId, int Item, long Count)> rows)
+    {
+        var w = new PacketWriter(0x37).D(token).D(rows.Count);
+        foreach (var (oid, item, count) in rows) w.D(oid).D(item).Q(count);
+        Send(w.ToArray());
+    }
+
+    public void ShopRefund(int token, IReadOnlyList<int> indices)
+    {
+        var w = new PacketWriter(0xD0).H(0x75).D(token).D(indices.Count);
+        foreach (int i in indices) w.D(i);
+        Send(w.ToArray());
+    }
+
+    public void ShopClose() => Send(new PacketWriter(0xD0).H(0x76).ToArray());
+
+    public void UseItem(int itemObjectId) => Send(new PacketWriter(0x19).D(itemObjectId).D(0).ToArray());
+
+    /// <summary>C_ICON_ACTION: 0 sit/stand, 1 walk/run.</summary>
+    public void BasicAction(int actionId, bool ctrl = false, bool shift = false) => Send(new PacketWriter(0x56).D(actionId).D(ctrl ? 1 : 0).C(shift ? 1 : 0).ToArray());
+
+    /// <summary>Exchange with a player (RequestTrade), and the answer to a player's exchange request.</summary>
+    /// <summary>RequestDestroyQuest (0x63 'd'): gives the quest up; the server sends the new quest list.</summary>
+    /// <summary>RequestQuestNPCLogList (D0:7D 'd'): the monsters a quest counts kills of; the answer is ExQuestNpcLogList (FE:C5).</summary>
+    /// <summary>RequestItemList (0x14): the server sends the whole bag again, ItemList and the quest items' own ExQuestItemList.</summary>
+    public void RequestItemList() => Send(new PacketWriter(0x14).ToArray());
+    public void QuestNpcLog(int quest) => Send(new PacketWriter(0xD0).H(0x7D).D(quest).ToArray());
+    public void DestroyQuest(int quest) => Send(new PacketWriter(0x63).D(quest).ToArray());
+
+    public void RequestTrade(int objectId) => Send(new PacketWriter(0x1A).D(objectId).ToArray());
+    /// <summary>DlgAnswer (0xC6): the answer to a ConfirmDlg question - its message id, 1 yes / 0 no, and the one who asked.</summary>
+    public void AnswerConfirm(int message, bool yes, int requester) => Send(new PacketWriter(0xC6).D(message).D(yes ? 1 : 0).D(requester).ToArray());
+    public void AnswerTrade(bool accept) => Send(new PacketWriter(0x55).D(accept ? 1 : 0).ToArray());
+    /// <summary>An item into the trade (C_TRADE_ADD: d count, rows d oid, Q count) and the trade's OK / cancel.</summary>
+    public void TradeAdd(int objectId, long count) => Send(new PacketWriter(0x1B).D(1).D(objectId).Q(count).ToArray());
+    public void TradeConfirm(bool ok) => Send(new PacketWriter(0x1C).D(ok ? 1 : 0).ToArray());
+
+    /// <summary>My sell store (C_PRIVATE_STORE_LIST_SET: d package, d count, rows d oid, Q count, Q price), its title,
+    /// closing it.</summary>
+    public void StoreSell(bool package, IReadOnlyList<(int ObjectId, long Count, long Price)> rows)
+    {
+        var w = new PacketWriter(0x31).D(package ? 1 : 0).D(rows.Count);
+        foreach (var (oid, count, price) in rows) w.D(oid).Q(count).Q(price);
+        Send(w.ToArray());
+    }
+    public void StoreSellTitle(string text) => Send(new PacketWriter(0x97).S(text).ToArray());
+    public void StoreSellQuit() => Send(new PacketWriter(0x96).ToArray());
+
+    /// <summary>My buy store (C_PRIVATE_STORE_BUY_LIST_SET: d count, rows d item, h enchant, h 0, Q count, Q price,
+    /// d d variation, 8h attribute, d shape shift).</summary>
+    public void StoreBuy(IReadOnlyList<(int Item, int Enchant, long Count, long Price)> rows)
+    {
+        var w = new PacketWriter(0x9A).D(rows.Count);
+        foreach (var (item, enchant, count, price) in rows)
+        {
+            w.D(item).H(enchant).H(0).Q(count).Q(price).D(0).D(0);
+            for (int i = 0; i < 8; i++) w.H(0);
+            w.D(0);
+        }
+        Send(w.ToArray());
+    }
+    public void StoreBuyTitle(string text) => Send(new PacketWriter(0x9D).S(text).ToArray());
+    public void StoreBuyQuit() => Send(new PacketWriter(0x9C).ToArray());
+
+    /// <summary>Buying from a seller's store (C_PRIVATE_STORE_BUY_LIST_SEND: d seller, d count, rows d oid, Q count,
+    /// Q price).</summary>
+    public void BuyFromStore(int seller, IReadOnlyList<(int ObjectId, long Count, long Price)> rows)
+    {
+        var w = new PacketWriter(0x83).D(seller).D(rows.Count);
+        foreach (var (oid, count, price) in rows) w.D(oid).Q(count).Q(price);
+        Send(w.ToArray());
+    }
+
+    /// <summary>Selling to a buyer's store (C_PRIVATE_STORE_BUY_BUY_LIST_SEND: d buyer, d count, rows d order,
+    /// d item, h enchant, h 0, Q count, Q price, d d variation, d shape shift, c c ensoul).</summary>
+    public void SellToStore(int buyer, IReadOnlyList<(int Order, int Item, int Enchant, long Count, long Price)> rows)
+    {
+        var w = new PacketWriter(0x9F).D(buyer).D(rows.Count);
+        foreach (var (order, item, enchant, count, price) in rows) w.D(order).D(item).H(enchant).H(0).Q(count).Q(price).D(0).D(0).D(0).C(0).C(0);
+        Send(w.ToArray());
+    }
+
+    /// <summary>A link of an NPC dialog: "bypass -h cmd" sends cmd, "link file" asks for another page.</summary>
+    public void Bypass(string command) => Send(new PacketWriter(0x23).S(command).ToArray());
+    public void LinkHtml(string file) => Send(new PacketWriter(0x22).S(file).ToArray());
+    /// <summary>The links of a tutorial window (.premium...): "link x" is TutorialLinkHtml 0x85, a command TutorialPassCmdToServer 0x86.</summary>
+    public void TutorialLink(string link) => Send(new PacketWriter(0x85).D(1).S(link).ToArray());   // 414: a window type dword before the link
+    public void TutorialPass(string command) => Send(new PacketWriter(0x86).S(command).ToArray());
+
+    /// <summary>Puts a shortcut into a bar slot (slot = page * 12 + index): type 1 item object, 2 skill, 3 action, 4 macro.</summary>
+    public void RegisterShortcut(int type, int slot, int id, int level) =>
+        // 414 form 'ddddddd': type, slot, id, level, character type (the server subtracts 1: 1 = the character), 0, 0.
+        Send(new PacketWriter(0x3D).D(type).D(slot).D(id).D(level).D(1).D(0).D(0).ToArray());
+    public void DeleteShortcut(int slot) => Send(new PacketWriter(0x3F).D(slot).ToArray());
+
+    // Party: invite by name (item distribution 0 = finders keepers), answer an invitation, leave, oust, hand over.
+    public void InviteParty(string name) => Send(new PacketWriter(0x42).S(name).D(0).ToArray());
+    public void AnswerParty(bool accept) => Send(new PacketWriter(0x43).D(accept ? 1 : 0).ToArray());
+    public void LeaveParty() => Send(new PacketWriter(0x44).ToArray());
+    public void OustParty(string name) => Send(new PacketWriter(0x45).S(name).ToArray());
+
+    /// <summary>Opens the community board on the server's own home page (teleports, shop...): the bypass
+    /// "_bbshome" (ServerFeatures::OpenMenu). The server answers with ONE ShowBoard packet whose page has no
+    /// "101/102/103" part prefix (send mode 2). The HTML link check is off on this server (l2server.ini).</summary>
+    public void OpenBoard() => Bypass("_bbshome");
+
+    /// <summary>Learning a skill at a trainer (the server checks the trainer's talk): the info, then the learning.</summary>
+    public void AcquireSkillInfo(int skill, int level, int type) => Send(new PacketWriter(0x73).D(skill).D(level).D(type).ToArray());
+    /// <summary>The skill enchant requests (D0 0E info, D0 46 detail of a route step, D0 0F enchant; HF levels: 101 = route 1 step 1).</summary>
+    public void EnchantSkillInfo(int skill, int level) => Send(new PacketWriter(0xD0).H(0x0E).D(skill).D(level).ToArray());
+    public void EnchantSkillDetail(int skill, int level, int type = 0) => Send(new PacketWriter(0xD0).H(0x46).D(type).D(skill).D(level).ToArray());
+    /// <summary>D0 0F is the normal enchant, D0 32 the safe (blessed) one.</summary>
+    public void EnchantSkill(int skill, int level, bool safe = false) => Send(new PacketWriter(0xD0).H(safe ? 0x32 : 0x0F).D(skill).D(level).ToArray());
+    public void AcquireSkill(int skill, int level, int type) => Send(new PacketWriter(0x7C).D(skill).D(level).D(type).ToArray());
+
+    /// <summary>RequestDropItem (0x17 'dqddd'): throws an item (or part of a stack) on the ground at a point.</summary>
+    public void DropItem(int objectId, long count, int x, int y, int z) => Send(new PacketWriter(0x17).D(objectId).Q(count).D(x).D(y).D(z).ToArray());
+    /// <summary>RequestDestroyItem (0x60 'dq'): throws an item (or part of a stack) away for good.</summary>
+    public void DestroyItem(int objectId, long count) => Send(new PacketWriter(0x60).D(objectId).Q(count).ToArray());
+    /// <summary>RequestCrystallizeItem (0x2F 'dq'): a dwarf breaks gear into crystals.</summary>
+    public void CrystallizeItem(int objectId, long count) => Send(new PacketWriter(0x2F).D(objectId).Q(count).ToArray());
+
+    /// <summary>My workshop: its message (0xBA 'S'), the list made for a fee (0xBB 'd' n, 'dQ' recipe, fee), quit (0xBC).</summary>
+    public void WorkshopMessage(string text) => Send(new PacketWriter(0xBA).S(text).ToArray());
+    public void WorkshopList(IReadOnlyList<(int Recipe, long Price)> rows)
+    {
+        var w = new PacketWriter(0xBB).D(rows.Count);
+        foreach (var (r, p) in rows) w.D(r).Q(p);
+        Send(w.ToArray());
+    }
+    public void WorkshopQuit() => Send(new PacketWriter(0xBC).ToArray());
+
+    /// <summary>Party matching: the list of rooms (0x7F 'ddd' page, location -1 all / -2 near, level 0 mine / 1 all),
+    /// make / change a room (0x80 'dddddS' room 0 new, max members, min level, max level, routing, title), join
+    /// (0x81 'dddd' room, location, level, page).</summary>
+    public void ListPartyRooms(int page, int location = -1, int level = 1) => Send(new PacketWriter(0x7F).D(page).D(location).D(level).ToArray());
+    public void MakePartyRoom(int room, int maxMembers, int minLevel, int maxLevel, string title) =>
+        Send(new PacketWriter(0x80).D(room).D(maxMembers).D(minLevel).D(maxLevel).D(1).S(title).ToArray());
+    public void JoinPartyRoom(int room) => Send(new PacketWriter(0x81).D(room).D(-1).D(1).D(1).ToArray());
+
+    /// <summary>C_EX_ANSWER_COUPLE_ACTION (D0:7A 'ddd'): action, 1 yes / 0 no, the one who asked.</summary>
+    public void AnswerCouple(int action, bool yes, int asker) => Send(new PacketWriter(0xD0).H(0x7A).D(action).D(yes ? 1 : 0).D(asker).ToArray());
+
+    /// <summary>C_EX_HAND_OVER_PARTY_MASTER (D0:0C 'S'): the party leader hands the party over to a member.</summary>
+    public void HandOverPartyLeader(string name) => Send(new PacketWriter(0xD0).H(0x0C).S(name).ToArray());
+    /// <summary>C_EX_ASK_JOIN_MPCC (D0:06 'S'): invites a party leader into my command channel.</summary>
+    public void InviteCommandChannel(string name) => Send(new PacketWriter(0xD0).H(0x06).S(name).ToArray());
+    /// <summary>C_EX_USER_BOOKMARK (D0:51 'd' action): 0 list, 1 save here ('SdS' title, icon, icon text),
+    /// 3 delete ('d' slot), 4 teleport ('d' slot).</summary>
+    public void BookmarkList() => Send(new PacketWriter(0xD0).H(0x51).D(0).ToArray());
+    public void BookmarkSave(string title, int icon, string iconText) => Send(new PacketWriter(0xD0).H(0x51).D(1).S(title).D(icon).S(iconText).ToArray());
+    public void BookmarkDelete(int slot) => Send(new PacketWriter(0xD0).H(0x51).D(3).D(slot).ToArray());
+    public void BookmarkTeleport(int slot) => Send(new PacketWriter(0xD0).H(0x51).D(4).D(slot).ToArray());
+
+    /// <summary>Takes off what is worn in the body part (paperdoll mask of the item).</summary>
+    public void UnequipItem(long bodyPart) { World.DebugLog?.Invoke($"unequip mask 0x{bodyPart:X}"); Send(new PacketWriter(0x16).D((int)bodyPart).ToArray()); }
+
+    /// <summary>Automatic use of a soulshot / spiritshot item (item id), as the client's long press on the shortcut.</summary>
+    public void AutoShot(int itemId, bool enable) => Send(new PacketWriter(0xD0).H(0x0D).D(itemId).D(enable ? 1 : 0).ToArray());
+
+    // Clan: invite the target (unit 0 = the main clan), answer an invitation, oust a member, leave, ask for the list.
+    public void InvitePledge(int objectId) => Send(new PacketWriter(0x26).D(objectId).D(0).ToArray());
+    public void AnswerPledge(bool accept) => Send(new PacketWriter(0x27).D(accept ? 1 : 0).ToArray());
+    public void OustPledge(string name) => Send(new PacketWriter(0x29).S(name).ToArray());
+    public void LeavePledge() => Send(new PacketWriter(0x28).ToArray());
+    public void PledgeMemberList() => Send(new PacketWriter(0x4D).ToArray());
+    // Ranks and privileges, moving a member to a unit, the crests (DDS DXT1 16x12 clan, 8x12 alliance).
+    public void PledgeGradeList() => Send(new PacketWriter(0xD0).H(0x13).ToArray());
+    public void PledgeSetMemberGrade(string name, int rank) => Send(new PacketWriter(0xD0).H(0x15).S(name).D(rank).ToArray());
+    public void PledgeGradePower(int rank) => Send(new PacketWriter(0xCC).D(rank).D(1).ToArray());
+    public void PledgeSetGradePower(int rank, int privileges) => Send(new PacketWriter(0xCC).D(rank).D(2).D(privileges).ToArray());
+    public void PledgeMoveMember(string name, int unit) => Send(new PacketWriter(0xD0).H(0x2C).D(1).S(name).D(unit).S("").ToArray());
+    public void SetPledgeCrest(byte[] dds) => Send(new PacketWriter(0x09).D(dds.Length).B(dds).ToArray());
+    public void SetAllyCrest(byte[] dds) => Send(new PacketWriter(0x91).D(dds.Length).B(dds).ToArray());
+
+    // Friends: invite by name, answer, delete, ask for the list.
+    public void InviteFriend(string name) => Send(new PacketWriter(0x77).S(name).ToArray());
+    public void AnswerFriend(bool accept) => Send(new PacketWriter(0x78).D(accept ? 1 : 0).ToArray());
+    public void DeleteFriend(string name) => Send(new PacketWriter(0x7A).S(name).ToArray());
+    public void FriendList() => Send(new PacketWriter(0x79).ToArray());
+
+    // Mail (HF post, D0 xx): lists, read, send (no attachments, no payment), delete, take the attachments.
+    private void Post(int sub, Action<PacketWriter>? body = null)
+    {
+        var w = new PacketWriter(0xD0).H(sub);
+        body?.Invoke(w);
+        Send(w.ToArray());
+    }
+    public void MailInbox() => Post(0x67);
+    public void MailSentList() => Post(0x6C);
+    public void MailRead(int id) => Post(0x69, w => w.D(id));
+    public void MailReadSent(int id) => Post(0x6E, w => w.D(id));
+    /// <summary>RequestSendPost (WritePost: 'SdSSd' + 'dQ' per item + 'Q' price): recipient, normal letter, subject,
+    /// text, up to 8 attached items (object id, count), no payment request.</summary>
+    public void MailSend(string to, string subject, string text, IReadOnlyList<(int ObjectId, long Count)>? items = null, long codPrice = 0) => Post(0x66, w =>
+    {
+        // type 1 = cash on delivery: the receiver pays codPrice adena to take the attachments
+        w.S(to).D(codPrice > 0 ? 1 : 0).S(subject).S(text).D(items?.Count ?? 0);
+        if (items is not null) foreach (var (oid, count) in items) w.D(oid).Q(count);
+        w.Q(codPrice);
+    });
+    public void MailDelete(int id) => MailDelete(new[] { id });
+    public void MailDeleteSent(int id) => MailDeleteSent(new[] { id });
+    /// <summary>Delete received / sent letters (D0:68 / D0:6D: 'd' count + 'd' per letter).</summary>
+    public void MailDelete(IReadOnlyCollection<int> ids) => Post(0x68, w => { w.D(ids.Count); foreach (int id in ids) w.D(id); });
+    public void MailDeleteSent(IReadOnlyCollection<int> ids) => Post(0x6D, w => { w.D(ids.Count); foreach (int id in ids) w.D(id); });
+    public void MailTakeItems(int id) => Post(0x6A, w => w.D(id));
+    public void MailCancelSent(int id) => Post(0x6F, w => w.D(id));
+    /// <summary>RequestRejectPost (D0:6B 'd'): refuses a cash-on-delivery letter, it goes back to the sender.</summary>
+    public void MailReject(int id) => Post(0x6B, w => w.D(id));
+
+    // Augmentation (the client's VariationWnd; the server needs no NPC): weapon, life stone, gemstones, make;
+    // removal: put the item, confirm.
+    public void AugmentPutItem(int item) => Post(0x26, w => w.D(item));
+    public void AugmentPutStone(int item, int stone) => Post(0x27, w => w.D(item).D(stone));
+    public void AugmentPutGems(int item, int stone, int gem, long count) => Post(0x28, w => w.D(item).D(stone).D(gem).Q(count));
+    public void AugmentMake(int item, int stone, int gem, long count) => Post(0x41, w => w.D(item).D(stone).D(gem).Q(count));
+    public void AugmentPutCancel(int item) => Post(0x42, w => w.D(item));
+    public void AugmentCancel(int item) => Post(0x43, w => w.D(item));
+
+    public void CancelTarget() => Send(new PacketWriter(0x48).H(0).ToArray());
+
+    public void RestartPoint(int point = 0) => Send(new PacketWriter(0x7D).D(point).ToArray());
+
+    public void Logout()
+    {
+        _running = false;
+        try { Send(new PacketWriter(0x00).ToArray()); Thread.Sleep(300); } catch (Exception) { }
+        _tcp.Dispose();
+    }
+}
+
+/// <summary>The server does not know the mobile revision: connect again with the GoD one.</summary>
+public sealed class RevisionRefused(int revision) : Exception($"server refused client revision {revision}");

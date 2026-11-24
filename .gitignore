@@ -1,0 +1,34 @@
+# game files converted from the clients (tools\dat): gigabytes, rebuilt from the client files
+/assets/
+/assets_hf/
+# built APKs (listed in releases\README.md)
+/releases/*
+!/releases/README.md
+*.apk
+*.idsig
+# toolchains and downloads (see PLAN.md for the versions)
+/tools/android-sdk/
+/tools/dotnet/
+/tools/jdk17/
+/tools/godot/
+/tools/dl/
+/tools/probe/
+/tools/umodel/
+/tools/umodel-test/
+# signing key: kept outside git (debug key, but the APK signature depends on it)
+*.keystore
+# build output
+bin/
+obj/
+.godot/
+__pycache__/
+# network captures: other servers' account and character data
+/spec/captures/
+# local Claude settings
+.claude/settings.local.json
+# assetsync: manifest and hash cache (tools/assetsync/publish.sh)
+/publish/
+
+# decrypted client tables and tool logs (client data: never commit)
+*.bin
+notify.log

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>L2Net</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\spec\protocol414.json" LogicalName="L2Net.protocol414.json" />
+    <EmbeddedResource Include="..\..\spec\npcnames.tsv" LogicalName="L2Net.npcnames.tsv" />
+    <EmbeddedResource Include="..\..\spec\itemnames.tsv" LogicalName="L2Net.itemnames.tsv" />
+  </ItemGroup>
+</Project>
