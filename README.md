@@ -105,5 +105,5 @@ main continent. Memory on weak phones is the main limit: use the "Low" quality p
 
 ## License
 
-No license is chosen yet: until the author adds a `LICENSE` file, all rights are reserved. See `NOTICE.md` for what
-is and is not part of this repository.
+The code of this repository is released under the MIT License (`LICENSE`). It does not cover any Lineage II content: see
+`NOTICE.md`.

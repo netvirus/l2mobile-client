@@ -2,7 +2,7 @@
 
 ## What this repository is
 
-The source code of an unofficial, non-commercial fan client for Lineage II private servers: the network library
+The source code (MIT License, see `LICENSE`) of an unofficial, non-commercial fan client for Lineage II private servers: the network library
 (`src/L2Net`), the Godot app (`app`) and the converters (`tools`). It is meant for people who own a Lineage II
 client and want to play on a private server from an Android phone.
 
