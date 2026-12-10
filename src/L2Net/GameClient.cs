@@ -38,12 +38,14 @@ public sealed class GameClient : IDisposable
     public static string ProtocolId { get; private set; } = "414";
     public static bool IsGf87 => ProtocolId is "87" or "gf87";
 
-    /// <summary>Opt-in CliExt v6 wire (checksum + XOR). Diego's GF stack has [CliExt] Enabled=0 — leave false.
-    /// Only enable when the game server actually requires CliExt.</summary>
+    /// <summary>CliExt wire (checksum + XOR). Diego: leave OFF ([CliExt] Enabled=0). Do not re-enable here.</summary>
     public static bool UseCliExt { get; set; }
 
+    /// <summary>Must match ServerExt.ini [CliExt] Version when UseCliExt is on (local pack documents Version=6).</summary>
+    public static int CliExtVersion { get; set; } = 6;
+
     /// <summary>Select embedded packet schema + handshake revision. Call before connecting.
-    /// GF87 switches login checksum to hAuthD (Einhasad) style. Does not enable CliExt.</summary>
+    /// GF87: hAuthD login checksum. CliExt forced OFF (no L2_CLIEXT opt-in).</summary>
     public static void ConfigureProtocol(string id)
     {
         id = (id ?? "414").Trim().ToLowerInvariant();
@@ -52,19 +54,19 @@ public sealed class GameClient : IDisposable
             ProtocolId = "87";
             ClientRevision = Gf87Revision;
             LoginCrypt.UseHAuthDChecksum = true;
-            UseCliExt = false;
         }
         else
         {
             ProtocolId = "414";
             ClientRevision = 4140;
             LoginCrypt.UseHAuthDChecksum = false;
-            UseCliExt = false;
         }
+        UseCliExt = false;
+        CliExtVersion = 6;
     }
 
-    // L2Server InitClientDecryptionKey: the 256-byte client file key the real client sends in Version (from the bot).
-    // GF PC clients may use a different key/CRC; stock VersionPacket still validates it — see port notes.
+    // XOR-"00000035" blob from GF Engine.dll / l2.exe / L2Server.exe (identical). Stock VersionPacket
+    // compares the decoded 256 bytes to g_nClientFileDecryptionKey ("invalid nkey" if mismatch).
     private const string EncryptedClientKey =
         "97df398472ddf737ef0a0cd17e8d172f0fef1661a38a8ae1d6e829bc1c6e4c3cfc19292dda9ef90175e46e7394a18850" +
         "b6417d03be6eea274d3ed1dde5b5d7bde72cc0a0b71d03608655633881793a02c9a67d9ef2b45eb7c08d4be329083ce" +
@@ -130,11 +132,11 @@ public sealed class GameClient : IDisposable
     {
         lock (_sendLock)
         {
-            // CliExt (GF/Vanganth Enabled=1): checksum on plaintext (skip 0x0E), then game cipher, then XOR v6.
+            // CliExt (Enabled=1): checksum on plaintext (skip 0x0E), then game cipher, then XOR (Version from ServerExt).
             bool cliExt = UseCliExt && _out is not null && body.Length > 0 && body[0] != 0x0E;
             if (cliExt) body = _cliExt.AppendChecksum(body);
             _out?.Encrypt(body);
-            if (cliExt) CliExtWire.XorV6(body);
+            if (cliExt) CliExtWire.Xor(body, CliExtVersion);
             var frame = new byte[body.Length + 2];
             BinaryPrimitives.WriteUInt16LittleEndian(frame, (ushort)frame.Length);
             body.CopyTo(frame, 2);
@@ -152,6 +154,7 @@ public sealed class GameClient : IDisposable
     /// <summary>Version, key, login: fills Characters (the selection screen).</summary>
     public void Connect()
     {
+        // ProtocolVersion 0x0E: d revision + b[256] ClientKey + d crc(0). Key matches GF Engine.dll.
         Send(new PacketWriter(0x0E).D(ClientRevision).B(ClientKey).D(0).ToArray());
         PacketReader r;
         try { r = new PacketReader(Receive()); }
@@ -171,17 +174,18 @@ public sealed class GameClient : IDisposable
         _in = new GameCipher(key);
         _out = new GameCipher(key);
 
-        // RequestLogin 0x2B (AuthLogin). CliExt OFF on Diego's GF stack — no checksum.
-        // GF87 / hAuthD+L2Server OFF: empirically accepted layout is play-first
-        //   S(acc).D(playKey).D(uid).D(uid).D(sid).D(lang).Q(0)
-        // (AuthProbe 2026-12-09: left account «already in game / En Uso»). uid-first of 09g did not.
-        // GoD 414 keeps NetPro SdddddQd: uid, play, uid, sid, lang, Q0, trailing D0.
+        // RequestLogin 0x2B (AuthLogin). Stock L2Server LoginPacket @0x940098 Disassemble("SdddddQ"):
+        //   S(acc).D(uid).D(playKey).D(uid).D(sid).D(lang).Q(0)
+        // Same order as OfflineShopRestore Assemble("SdddddQ", account, accountId, playKey, accountId, rnd, 1, 0).
+        // GF87: no trailing D(0). GoD 414 keeps NetPro trailing D(0). CliExt not applied (UseCliExt=false).
+        // Note: 09h "play-first" AuthProbe was a false lead vs stock; DummyPacket C[14] is opcode 0x0E
+        // when CliExt is ON and the client omits checksum — not a reason to flip field order.
         string account = Account.Trim().ToLowerInvariant();
         PacketWriter login;
         if (IsGf87)
         {
             login = new PacketWriter(0x2B).S(account)
-                .D(Login.OneTimeKey).D(Login.Uid).D(Login.Uid).D(Login.LoginKey)
+                .D(Login.Uid).D(Login.OneTimeKey).D(Login.Uid).D(Login.LoginKey)
                 .D(Language).Q(0);
         }
         else
@@ -191,7 +195,7 @@ public sealed class GameClient : IDisposable
                 .D(Language).Q(0).D(0);
         }
         if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
-            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} order={(IsGf87 ? "play-first" : "uid-first")} uid={Login.Uid} playKey={Login.OneTimeKey} sid={Login.LoginKey} lang={Language} len={login.ToArray().Length}");
+            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} order=uid-first/SdddddQ uid={Login.Uid} playKey={Login.OneTimeKey} sid={Login.LoginKey} lang={Language} len={login.ToArray().Length} trailD0={!IsGf87} cliExt={UseCliExt}");
         Send(login.ToArray());
         try
         {

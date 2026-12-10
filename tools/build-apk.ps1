@@ -97,7 +97,8 @@ with zipfile.ZipFile(src, 'r') as zin, zipfile.ZipFile(dst, 'w') as zout:
             continue
         data = zin.read(name)
         out = zipfile.ZipInfo(filename=name, date_time=info.date_time)
-        out.compress_type = info.compress_type
+        # Android requires resources.arsc STORED (method 0); keep other entries' original method.
+        out.compress_type = zipfile.ZIP_STORED if name == 'resources.arsc' else info.compress_type
         out.external_attr = info.external_attr
         out.create_system = info.create_system
         out.flag_bits = info.flag_bits & ~0x8

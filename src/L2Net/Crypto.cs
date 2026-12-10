@@ -98,7 +98,13 @@ public sealed class Blowfish
 public static class LoginCrypt
 {
     // AuthGateD CClientSocket::GenerateInitialKey(0x4bd): the classic static Blowfish key.
+    // For seed 0x4BD this equals hAuthD BlowfishKey 6B60CB5B82CE90B1CC2B6C556C6C6C6C (Einhasad GF).
     public const int InitSeed = 0x4BD;
+
+    /// <summary>When true, checksum matches Delphi hAuthD (<c>uFunc.s2c</c>): pad to 8, XOR
+    /// with the AnsiString off-by-one (<c>move(Pck[I*4])</c> → windows at -1,3,7… with a leading 0),
+    /// then 8-byte trailer. AuthGateD / L2Net default uses align(body+4)+8 instead.</summary>
+    public static bool UseHAuthDChecksum;
 
     public static byte[] InitialKey(int seed = InitSeed)
     {
@@ -129,8 +135,15 @@ public static class LoginCrypt
         return data[..aligned];
     }
 
-    /// <summary>EncryptSecondary before Blowfish: pad to 8 with room for the checksum, then 8 more bytes.</summary>
-    public static byte[] AddChecksum(ReadOnlySpan<byte> body)
+    /// <summary>Checksum before Blowfish. AuthGateD: pad to fit body+4, XOR aligned region, +8 trailer.
+    /// hAuthD: pad body to 8, XOR with Delphi off-by-one windows, +8 trailer.</summary>
+    public static byte[] AddChecksum(ReadOnlySpan<byte> body) =>
+        UseHAuthDChecksum ? AddChecksumHAuthD(body) : AddChecksumAuthGateD(body);
+
+    public static bool VerifyChecksum(ReadOnlySpan<byte> plain) =>
+        UseHAuthDChecksum ? VerifyChecksumHAuthD(plain) : VerifyChecksumAuthGateD(plain);
+
+    private static byte[] AddChecksumAuthGateD(ReadOnlySpan<byte> body)
     {
         int aligned = (body.Length + 4 + 7) & ~7;
         var data = new byte[aligned + 8];
@@ -141,12 +154,52 @@ public static class LoginCrypt
         return data;
     }
 
-    public static bool VerifyChecksum(ReadOnlySpan<byte> plain)
+    private static bool VerifyChecksumAuthGateD(ReadOnlySpan<byte> plain)
     {
         int words = (plain.Length - 8) / 4;
         uint checksum = 0;
         for (int i = 0; i < words; i++) checksum ^= BinaryPrimitives.ReadUInt32LittleEndian(plain[(i * 4)..]);
         return BinaryPrimitives.ReadUInt32LittleEndian(plain[(words * 4)..]) == checksum;
+    }
+
+    /// <summary>hAuthD <c>uFunc.s2c</c> checksum (Delphi AnsiString <c>Pck[I*4]</c> off-by-one).</summary>
+    private static byte[] AddChecksumHAuthD(ReadOnlySpan<byte> body)
+    {
+        int pad = (8 - (body.Length % 8)) % 8;
+        int payload = body.Length + pad;
+        var data = new byte[payload + 8];
+        body.CopyTo(data);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(payload), ChecksumHAuthD(data.AsSpan(0, payload)));
+        return data;
+    }
+
+    private static bool VerifyChecksumHAuthD(ReadOnlySpan<byte> plain)
+    {
+        if (plain.Length < 8 || plain.Length % 8 != 0) return false;
+        int payload = plain.Length - 8;
+        uint sum = ChecksumHAuthD(plain[..payload]);
+        return BinaryPrimitives.ReadUInt32LittleEndian(plain[payload..]) == sum;
+    }
+
+    /// <summary>XOR of 4-byte windows at offsets -1,3,7,… with a synthetic leading 0x00
+    /// (Delphi <c>move(Pck[I*4])</c> on a 1-based AnsiString).</summary>
+    private static uint ChecksumHAuthD(ReadOnlySpan<byte> payload)
+    {
+        uint checksum = 0;
+        int words = payload.Length / 4;
+        for (int i = 0; i < words; i++)
+        {
+            int src = i * 4 - 1;
+            uint y = 0;
+            for (int b = 0; b < 4; b++)
+            {
+                int idx = src + b;
+                byte v = idx < 0 ? (byte)0 : payload[idx];
+                y |= (uint)v << (8 * b);
+            }
+            checksum ^= y;
+        }
+        return checksum;
     }
 
     public static BigInteger UnscrambleModulus(ReadOnlySpan<byte> scrambled)
