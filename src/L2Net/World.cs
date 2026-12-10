@@ -346,8 +346,9 @@ public sealed class World
         r.D(); r.D(); r.D();
         int run = r.D(), walk = r.D();
         for (int i = 0; i < 6; i++) r.D();
-        double mult = r.F(); r.F();
-        double radius = r.F(), height = r.F();
+        // L2J writeF = float32 (not NetPro double).
+        double mult = r.E(); r.E();
+        double radius = r.E(), height = r.E();
         r.D(); r.D(); r.D();
         r.C(); bool running = r.C() != 0; r.C(); bool dead = r.C() != 0; int infoType = r.C();
         r.D(); string nick = r.S(); r.D(); r.S();

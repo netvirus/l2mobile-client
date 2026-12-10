@@ -267,9 +267,10 @@ public sealed class Protocol
                     'H' => BinaryPrimitives.ReadUInt16LittleEndian(r.Take(2)),
                     'd' => BinaryPrimitives.ReadInt32LittleEndian(r.Take(4)),
                     'q' => BinaryPrimitives.ReadInt64LittleEndian(r.Take(8)),
-                    // L2 wire `f` is IEEE float32 (L2J writeF → putFloat). Double (8) misaligned CharInfo/NpcInfo
-                    // after move-mult (wrong collision → name under the head, hair/abnormal/class garbage).
-                    'f' => BinaryPrimitives.ReadSingleLittleEndian(r.Take(4)),
+                    // NetPro `f` = IEEE float64 (CharacterSelectionInfo HP/MP are doubles on Vanganth GF).
+                    // L2J writeF float32 fields (CharInfo collision…) are handled by GfWire / type 'e'.
+                    'f' => BinaryPrimitives.ReadDoubleLittleEndian(r.Take(8)),
+                    'e' => BinaryPrimitives.ReadSingleLittleEndian(r.Take(4)),
                     _ => throw new InvalidDataException($"unknown field type {node.Type}"),
                 };
                 if (node.Id is not null) scopes[^1][node.Id] = value;

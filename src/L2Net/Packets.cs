@@ -43,8 +43,8 @@ public sealed class PacketWriter
 
     public PacketWriter F(double v)
     {
-        Span<byte> b = stackalloc byte[4];
-        BinaryPrimitives.WriteSingleLittleEndian(b, (float)v);
+        Span<byte> b = stackalloc byte[8];
+        BinaryPrimitives.WriteDoubleLittleEndian(b, v);
         _buffer.Write(b);
         return this;
     }
@@ -88,8 +88,10 @@ public sealed class PacketReader
     public int D() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
     public uint UD() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
     public long Q() => BinaryPrimitives.ReadInt64LittleEndian(Take(8));
-    /// <summary>L2 `f` field: float32 (not IEEE double).</summary>
-    public float F() => BinaryPrimitives.ReadSingleLittleEndian(Take(4));
+    /// <summary>NetPro `f`: float64. Use <see cref="E"/> for L2J writeF float32.</summary>
+    public double F() => BinaryPrimitives.ReadDoubleLittleEndian(Take(8));
+    /// <summary>L2J writeF / CharInfo collision: IEEE float32.</summary>
+    public float E() => BinaryPrimitives.ReadSingleLittleEndian(Take(4));
     public byte[] B(int n) => Take(n).ToArray();
     public void Skip(int n) => Take(n);
 

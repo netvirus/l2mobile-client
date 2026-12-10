@@ -294,8 +294,8 @@ public static class GfWire
                 // cast/atk + 8 move speeds
                 for (int i = 0; i < 10 && r.Left >= 4; i++) r.D();
                 if (r.Left < 16) continue;
-                float moveMult = r.F(), atkMult = r.F();
-                float colR = r.F(), colH = r.F();
+                float moveMult = r.E(), atkMult = r.E();
+                float colR = r.E(), colH = r.E();
                 if (colH is < 8f or > 90f || colR is < 2f or > 50f) continue;
                 if (r.Left < 12) continue;
                 int face = r.D(), hair = r.D(), color = r.D();
