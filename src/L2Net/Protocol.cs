@@ -78,12 +78,16 @@ public sealed class Protocol
         _prefixLengths = _server.Values.Select(p => p.Prefix.Length).Distinct().OrderByDescending(n => n).ToArray();
     }
 
-    /// <summary>The schema built into the library (spec/protocol414.json).</summary>
-    public static Protocol LoadEmbedded()
+    /// <summary>The schema built into the library.
+    /// <paramref name="id"/>: <c>414</c> (GoD, default) or <c>87</c>/<c>gf87</c> (Gracia Final / NetPro).</summary>
+    public static Protocol LoadEmbedded(string id = "414")
     {
         var assembly = typeof(Protocol).Assembly;
-        using var stream = assembly.GetManifestResourceStream("L2Net.protocol414.json")
-            ?? throw new InvalidOperationException("protocol414.json is not embedded");
+        string resource = id is "87" or "gf87"
+            ? "L2Net.protocol87.json"
+            : "L2Net.protocol414.json";
+        using var stream = assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException(resource + " is not embedded");
         return new Protocol(stream);
     }
 
@@ -115,8 +119,11 @@ public sealed class Protocol
         else if (e.TryGetProperty("repeat", out var repeat)) node.Repeat = repeat.GetInt32();
         else if (e.TryGetProperty("branch", out var branch))
         {
-            node.Branch = branch.GetString();
-            node.Condition = e.GetProperty("cond").GetString();
+            // NetPro encodes unconditional groups as "branch": null, "cond": null — always decode body.
+            node.Branch = branch.ValueKind == JsonValueKind.Null ? "" : (branch.GetString() ?? "");
+            node.Condition = e.TryGetProperty("cond", out var cond) && cond.ValueKind != JsonValueKind.Null
+                ? (cond.GetString() ?? "")
+                : "";
         }
         else
         {
@@ -243,7 +250,9 @@ public sealed class Protocol
             }
             else if (node.Branch is not null)
             {
-                if (Holds(node.Condition!, Lookup(scopes, node.Branch))) DecodeBody(node.Body, r, scopes, output);
+                // Empty branch = unconditional nested body (NetPro null branch/cond).
+                if (node.Branch.Length == 0 || Holds(node.Condition!, Lookup(scopes, node.Branch)))
+                    DecodeBody(node.Body, r, scopes, output);
             }
             else
             {

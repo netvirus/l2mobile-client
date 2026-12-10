@@ -17,7 +17,7 @@ public sealed class GameException : Exception
 /// <summary>A character of the selection screen: appearance and worn items come with the list.</summary>
 public sealed record CharacterSlot(int Slot, string Name, int Id, int Level, int Class, int Sex = 0, int Race = 0, int Face = 0,
     int HairStyle = 0, int HairColor = 0, int[]? Items = null, int DeleteTime = 0, double Hp = 0, double MaxHp = 0, double Mp = 0,
-    double MaxMp = 0, long Sp = 0, double ExpPercent = 0, int Vitality = 0, int Karma = 0);
+    double MaxMp = 0, long Sp = 0, double ExpPercent = 0, int Vitality = 0, int Karma = 0, long Xp = 0);
 
 /// <summary>A class the server lets a new character start with (NewCharacter 0x0D): the race and the stat limits
 /// (STR, DEX, CON, INT, WIT, MEN: maximum, recommended, minimum).</summary>
@@ -114,6 +114,7 @@ public sealed class GameClient : IDisposable
     private readonly CliExtWire _cliExt = new();
     private Thread? _reader;
     private volatile bool _running;
+    private bool _gfInvLogged, _gfSkillLogged;
 
     public GameClient(string host, int port, LoginResult login, string account)
     {
@@ -291,9 +292,14 @@ public sealed class GameClient : IDisposable
             double Dbl(string key) => row.GetValueOrDefault(key) is { } v ? (v is double d ? d : Protocol.AsLong(v) ?? 0) : 0;
             var items = row.GetValueOrDefault("Paperdoll") is List<object> worn
                 ? worn.Select(v => (int)(Protocol.AsLong(v) ?? 0)).Where(i => i > 0).ToArray() : Array.Empty<int>();
-            Characters.Add(new CharacterSlot(slot++, row.GetValueOrDefault("Name") as string ?? "", Num("Character ID"), Num("Level"),
+            long xp = Protocol.AsLong(row.GetValueOrDefault("XP")) ?? 0;
+            int level = Num("Level");
+            double pct = Dbl("Level percent");
+            if (pct > 0 && pct <= 1.0) pct *= 100;
+            else if (pct <= 0) pct = ExpCurve.Percent(level, xp);
+            Characters.Add(new CharacterSlot(slot++, row.GetValueOrDefault("Name") as string ?? "", Num("Character ID"), level,
                 Num("Class"), Num("Sex"), Num("Race"), Num("Face"), Num("Hair style"), Num("Hair color"), items, Num("Deletion time"),
-                Dbl("HP"), Dbl("Max HP"), Dbl("MP"), Dbl("Max MP"), Num("SP"), Dbl("Level percent") * 100, Num("Vitality"), Num("Karma")));
+                Dbl("HP"), Dbl("Max HP"), Dbl("MP"), Dbl("Max MP"), Protocol.AsLong(row.GetValueOrDefault("SP")) ?? 0, pct, Num("Vitality"), Num("Karma"), xp));
         }
         MaxCharacters = (int)list.Long("Max character count", 7);
         if (!list.Ok) throw new GameException($"CharacterSelectionInfo layout mismatch: {list.Error}");
@@ -501,16 +507,19 @@ public sealed class GameClient : IDisposable
                 {
                     GfWire.ApplyItemList(World, parsed.Rows, replace: body[0] == 0x11);
                     int eq = parsed.Rows.Count(r => r.Equipped != 0);
-                    World.DebugLog?.Invoke($"GF {((body[0] == 0x11) ? "ItemList" : "InvUpd")} layout={parsed.Layout} {parsed.Detail} equipped={eq}");
-                    // Visible breadcrumb in chat so PC/editor runs show wire success without adb.
-                    if (body[0] == 0x11)
+                    // Log once per session for ItemList (InventoryUpdate is frequent — never spam chat).
+                    if (body[0] == 0x11 && !_gfInvLogged)
                     {
+                        _gfInvLogged = true;
+                        World.DebugLog?.Invoke($"GF ItemList layout={parsed.Layout} {parsed.Detail} equipped={eq}");
                         lock (World.Sync)
                         {
-                            World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Inventario: {parsed.Rows.Count} ítems ({eq} equipados) [{parsed.Layout}]", "#7fc8ff"));
+                            World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Inventario: {parsed.Rows.Count} ítems ({eq} equipados)", "#7fc8ff"));
                             if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
                         }
                     }
+                    else
+                        World.DebugLog?.Invoke($"GF {((body[0] == 0x11) ? "ItemList" : "InvUpd")} layout={parsed.Layout} {parsed.Detail} equipped={eq}");
                     PacketReceived?.Invoke(new Packet { Opcode = $"0x{body[0]:X2}", Name = body[0] == 0x11 ? "ItemList" : "InventoryUpdate", Ok = true, Raw = body }, body);
                     return;
                 }
@@ -562,10 +571,14 @@ public sealed class GameClient : IDisposable
                 {
                     GfWire.ApplySkillList(World, skills);
                     World.DebugLog?.Invoke($"GF SkillList n={skills.Count}");
-                    lock (World.Sync)
+                    if (!_gfSkillLogged)
                     {
-                        World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Skills: {skills.Count}", "#7fc8ff"));
-                        if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                        _gfSkillLogged = true;
+                        lock (World.Sync)
+                        {
+                            World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Skills: {skills.Count}", "#7fc8ff"));
+                            if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                        }
                     }
                     PacketReceived?.Invoke(new Packet { Opcode = "0x5F", Name = "SkillList", Ok = true, Raw = body }, body);
                     return;
@@ -671,6 +684,16 @@ public sealed class GameClient : IDisposable
     }
 
     public void ShopClose() => Send(new PacketWriter(0xD0).H(0x76).ToArray());
+
+    /// <summary>RequestMultiSellChoose 0xB0: pick an exchange from MultiSellList (amount + empty enchant/aug/elem trailer).</summary>
+    public void MultiSellChoose(int listId, int exchangeId, long amount, int enchant = 0)
+    {
+        var w = new PacketWriter(0xB0).D(listId).D(exchangeId).Q(amount)
+            .H(enchant).D(0).D(0) // aug
+            .H(-2).H(0) // attack element none
+            .H(0).H(0).H(0).H(0).H(0).H(0); // def elements
+        Send(w.ToArray());
+    }
 
     public void UseItem(int itemObjectId) => Send(new PacketWriter(0x19).D(itemObjectId).D(0).ToArray());
 

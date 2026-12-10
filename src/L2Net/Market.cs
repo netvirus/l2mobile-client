@@ -16,6 +16,9 @@ public sealed record MarketItem(int ObjectId, int Item, long Count, int Enchant,
 /// 3 quest, 4 adena, 5 other), unit price (refund: the price of the whole row) and the refund index.</summary>
 public sealed record ShopRow(int ObjectId, int Item, long Count, int Enchant, int Type2, long Price, int Index);
 
+/// <summary>One MultiSell exchange: products (receive) and ingredients (pay).</summary>
+public sealed record MultiSellEntry(int ExchangeId, int Enchant, List<(int Item, long Count, int Enchant)> Produced, List<(int Item, long Count, int Enchant)> Consumed);
+
 public sealed class Market
 {
     // trade
@@ -53,6 +56,40 @@ public sealed class Market
     public List<ShopRow> ShopBuy { get; } = new();
     public List<ShopRow> ShopSell { get; } = new();
     public List<ShopRow> ShopRefund { get; } = new();
+
+    // MultiSellList 0xD0 (GF): list id + pages of exchanges (keep / give item rows).
+    public bool MultiSellOpen;
+    public int MultiSellListId, MultiSellPage, MultiSellLast, MultiSellVersion;
+    public List<MultiSellEntry> MultiSell { get; } = new();
+
+    /// <summary>Apply a decoded MultiSellList packet (Protocol fields).</summary>
+    public void OnMultiSell(Packet p)
+    {
+        var f = p.Fields;
+        MultiSellListId = (int)(Protocol.AsLong(f.GetValueOrDefault("List ID")) ?? 0);
+        MultiSellPage = (int)(Protocol.AsLong(f.GetValueOrDefault("Page")) ?? 0);
+        MultiSellLast = (int)(Protocol.AsLong(f.GetValueOrDefault("Last page")) ?? 0);
+        MultiSell.Clear();
+        static List<(int, long, int)> Items(Dictionary<string, object> row, string loop, string idKey)
+        {
+            var list = new List<(int, long, int)>();
+            if (row.GetValueOrDefault("list:" + loop) is not List<Dictionary<string, object>> rows) return list;
+            foreach (var r in rows)
+                list.Add((
+                    (int)(Protocol.AsLong(r.GetValueOrDefault(idKey)) ?? 0),
+                    Protocol.AsLong(r.GetValueOrDefault("Quantity")) ?? 0,
+                    (int)(Protocol.AsLong(r.GetValueOrDefault("Enchant level")) ?? 0)));
+            return list;
+        }
+        foreach (var row in p.FirstList())
+        {
+            int id = (int)(Protocol.AsLong(row.GetValueOrDefault("Exchange ID")) ?? 0);
+            int ench = (int)(Protocol.AsLong(row.GetValueOrDefault("Enchant level")) ?? 0);
+            MultiSell.Add(new MultiSellEntry(id, ench, Items(row, "produced", "Receivable"), Items(row, "consumed", "Consumable")));
+        }
+        MultiSellOpen = MultiSell.Count > 0 || MultiSellListId != 0;
+        MultiSellVersion++;
+    }
 
     /// <summary>
     /// ExBuySellList of this server (L2Server User::ShowBuySellList): 'chdQdhb' mode 0 = adena, token, count, rows (ItemInfo + Q unit

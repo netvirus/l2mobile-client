@@ -118,6 +118,14 @@ public sealed class World
         [1] = "level", [2] = "xp", [9] = "hp", [10] = "max_hp", [11] = "mp", [12] = "max_mp", [13] = "sp", [33] = "cp", [34] = "max_cp",
     };
 
+    /// <summary>Bits mapped in AbnormalFx — ignore unknown high garbage from a bad CharInfo fit.</summary>
+    private const long AbnormalVisualMask =
+        0x00000001 | 0x00000002 | 0x00000004 | 0x00000008 | 0x00000010 | 0x00000020 | 0x00000040 | 0x00000080 |
+        0x00000100 | 0x00000200 | 0x00000400 | 0x00000800 | 0x00001000 | 0x00004000 | 0x00020000 | 0x00040000 |
+        0x00080000 | 0x00200000 | 0x00400000 | 0x00800000 | 0x01000000 | 0x08000000 | 0x10000000 | 0x20000000 |
+        0x40000000 | unchecked((long)0x80000000);
+    private const long SpecialVisualMask = 0x0001 | 0x0002 | 0x0004 | 0x0100 | 0x0400;
+
     public readonly object Sync = new();
     public Me Me { get; } = new();
     public Dictionary<int, WorldObject> Objects { get; } = new();
@@ -769,6 +777,18 @@ public sealed class World
             lock (Sync) Market.OnShop(p.Raw, DebugLog);
             return;
         }
+        // GF MultiSellList (S→C 0xD0): schema decode; open the exchange window
+        if (p.Name == "MultiSellList")
+        {
+            if (!p.Ok)
+                DebugLog?.Invoke($"MultiSellList fail {p.Error} len={p.Raw.Length}");
+            else
+            {
+                lock (Sync) Market.OnMultiSell(p);
+                DebugLog?.Invoke($"MultiSellList id={Market.MultiSellListId} entries={Market.MultiSell.Count} page={Market.MultiSellPage}");
+            }
+            return;
+        }
         // party windows: the members' fields come first, a tail the schema does not know must not drop the member
         if (p.Raw.Length > 0 && p.Raw[0] is 0x14 or 0x1A or 0x1B or 0x1C or 0x53 or 0x82 or 0xA0 or 0xA1 or 0xBD or 0xBE or 0xDE)
         {
@@ -918,10 +938,13 @@ public sealed class World
                     o.Template = I(f, "Class");
                     o.Race = I(f, "Race"); o.Sex = I(f, "Sex"); o.BaseClass = I(f, "Base class");
                     o.Agathion = I(f, "Agathion"); o.WeaponEnchant = I(f, "Weapon enchant");
-                    o.Abnormal = Protocol.AsLong(f.GetValueOrDefault("Abnormal")) ?? 0;
+                    o.Abnormal = (Protocol.AsLong(f.GetValueOrDefault("Abnormal")) ?? 0) & AbnormalVisualMask;
                     o.Hero = f.Where(kv => kv.Key.StartsWith("Hero")).Any(kv => (Protocol.AsLong(kv.Value) ?? 0) != 0);
-                    o.Special = Protocol.AsLong(f.GetValueOrDefault("Special effect")) ?? 0;
-                    o.Team = I(f, "Team"); o.CursedLevel = I(f, "Cursed weapon");
+                    o.Special = (Protocol.AsLong(f.GetValueOrDefault("Special effect")) ?? 0) & SpecialVisualMask;
+                    o.Team = I(f, "Team");
+                    if (o.Team is < 0 or > 2) o.Team = 0;
+                    o.CursedLevel = I(f, "Cursed weapon");
+                    if (o.CursedLevel is < 0 or > 15) o.CursedLevel = 0;
                     o.Noble = I(f, "Noble") != 0;
                     o.SetPvpFlag(I(f, "PvP flag")); o.Karma = I(f, "Karma");
                     o.HairStyle = I(f, "Hair style"); o.HairColor = I(f, "Hair color"); o.Face = I(f, "Face");

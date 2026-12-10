@@ -310,4 +310,70 @@ public partial class GameView
         // the deal is done: the window closes (UpdateShop tells the server), the next one is opened by talking to the NPC again
         w.Visible = false;
     }
+
+    // ------------------------------------------------------------------ MultiSell (GF 0xD0)
+    private const string MultiSellWindow = "MultiSell";
+    private int _msSeen = -1;
+    private bool _msShown;
+
+    private void UpdateMultiSell()
+    {
+        int version;
+        bool open;
+        lock (_world.Sync) { version = _world.Market.MultiSellVersion; open = _world.Market.MultiSellOpen; }
+        if (_msShown && _windows.TryGetValue(MultiSellWindow, out var mw) && !mw.Visible)
+        {
+            _msShown = false;
+            lock (_world.Sync) _world.Market.MultiSellOpen = false;
+            return;
+        }
+        if (version == _msSeen || !open) return;
+        _msSeen = version;
+        ShowMarketWindow(MultiSellWindow, new Vector2(520, 480), FillMultiSell);
+        _msShown = true;
+    }
+
+    private void FillMultiSell(L2Window w)
+    {
+        List<MultiSellEntry> entries;
+        int listId;
+        lock (_world.Sync)
+        {
+            entries = _world.Market.MultiSell.ToList();
+            listId = _world.Market.MultiSellListId;
+        }
+        w.Body.AddChild(L2Ui.Label($"List {listId}  ({entries.Count})", L2Ui.Small, L2Ui.Dim));
+        var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, 380), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        var box = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        box.AddThemeConstantOverride("separation", 4);
+        scroll.AddChild(box);
+        w.Body.AddChild(scroll);
+        foreach (var e in entries)
+        {
+            var row = new HBoxContainer();
+            row.AddThemeConstantOverride("separation", 6);
+            int recv = e.Produced.Count > 0 ? e.Produced[0].Item : 0;
+            long recvN = e.Produced.Count > 0 ? e.Produced[0].Count : 0;
+            int pay = e.Consumed.Count > 0 ? e.Consumed[0].Item : 0;
+            long payN = e.Consumed.Count > 0 ? e.Consumed[0].Count : 0;
+            row.AddChild(L2Ui.Slot(ItemIcon(recv), recvN > 1 ? Adena(recvN) : "", null, 36, Names.Item(recv)));
+            row.AddChild(L2Ui.Label("←", L2Ui.Font, L2Ui.Gold));
+            row.AddChild(L2Ui.Slot(ItemIcon(pay), payN > 1 ? Adena(payN) : "", null, 36, Names.Item(pay)));
+            string tip = string.Join("\n",
+                e.Produced.Select(p => $"+ {Names.Item(p.Item)} x{p.Count}")
+                .Concat(e.Consumed.Select(c => $"- {Names.Item(c.Item)} x{c.Count}")));
+            int ex = e.ExchangeId;
+            var go = L2Ui.Button(Lang.T("Обмен"), () =>
+            {
+                AskCountPad(Lang.T("Количество"), 9999, recv, n =>
+                {
+                    if (n <= 0) return;
+                    Safe(() => _client!.MultiSellChoose(listId, ex, n, e.Enchant));
+                });
+            }, 90);
+            go.TooltipText = tip;
+            row.AddChild(go);
+            box.AddChild(row);
+        }
+    }
 }

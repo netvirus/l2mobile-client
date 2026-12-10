@@ -425,6 +425,21 @@ public partial class GameView
             System.IO.File.AppendAllText(System.IO.Path.Combine(OS.GetUserDataDir(), "loc.log"), $"{DateTime.Now:HH:mm:ss} {_world.Me.X},{_world.Me.Y},{_world.Me.Z}\n");
             return;
         }
+        // GM //commands: while invisible the server often refuses Say2; Bypass still reaches AdminCommandHandler.
+        if (text.StartsWith("//"))
+        {
+            string cmd = text[2..].Trim();
+            if (cmd.Length == 0) return;
+            // //admin → admin_admin; //hide off → admin_hide off
+            string bypass = cmd.StartsWith("admin_", StringComparison.OrdinalIgnoreCase) ? cmd : "admin_" + cmd;
+            string b = bypass;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { _client?.Bypass(b); }
+                catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); }
+            });
+            return;
+        }
         // the client's prefixes pick the channel: "name text a private message, ! shout, # party, @ clan, + trade,
         // $ alliance, % hero; without one the message goes to the channel of the selected tab
         // (Say2: 0 all, 8 trade, 3 party, 4 clan, 9 alliance)
