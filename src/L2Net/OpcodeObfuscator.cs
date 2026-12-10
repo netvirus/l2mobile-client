@@ -33,10 +33,12 @@ public sealed class OpcodeObfuscator
             return;
         }
 
-        // NetPro / official GF: these primary opcodes stay identity after the shuffle.
-        // Missing 0x11 made EnterWorld land on DummyPacket (e.g. C[165]) and desync sizes.
+        // Official GF / L2Tower / our PC AuthLogin wire: only CharacterSelect (0x12) and
+        // NetPing (0xB1) stay identity. EnterWorld (0x11) and Ex (0xD0) MUST be shuffled —
+        // forcing 0x11 identity makes the server decode it as another opcode (silent fail /
+        // no UserInfo), while AuthLogin 0x2B still matched because protect-swaps rarely touch it.
         if (protect is null || protect.Length == 0)
-            protect = new[] { 0x11, 0x12, 0xB1, 0xD0 }; // EnterWorld, CharacterSelect, NetPing, Ex
+            protect = new[] { 0x12, 0xB1 };
 
         _decode1 = Identity(size1);
         _decode2 = Identity(size2);

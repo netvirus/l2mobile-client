@@ -361,12 +361,18 @@ public sealed class GameClient : IDisposable
     public void EnterWorld(int slot, int timeoutMs = 30000)
     {
         Send(new PacketWriter(0x12).D(slot).H(0).D(0).D(0).D(0).ToArray());
-        var selected = Protocol.Decode(WaitFor(0x0B));
+        var selectedRaw = WaitFor(0x0B);
+        var selected = Protocol.Decode(selectedRaw);
         World.Me.Name = selected.Str("Name");
         World.Me.X = (int)selected.Long("Location X");
         World.Me.Y = (int)selected.Long("Location Y");
         World.Me.Z = (int)selected.Long("Location Z");
+        // GF KeyPacket already seeded the shuffle; CharacterSelected's GoD "CM seed" trailer is not
+        // re-applied on OFF GF87 (schema still carries it from NetPro/414 — ignore leftovers).
+        if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+            World.DebugLog?.Invoke($"CharacterSelected len={selectedRaw.Length} ok={selected.Ok} enc11=0x{_opcodeObf?.Encode(0x11) ?? 0x11:x2}");
         // GF RequestEnterWorld: 5×IPv4 tracert + 4×d GG + b[64] GG + d GG (104 bytes). Zeros are accepted by stock L2Server.
+        // Opcode 0x11 is obfuscated (not protected) — must match server decode table from KeyPacket seed.
         Send(new PacketWriter(0x11).B(new byte[104]).ToArray());
         _tcp.ReceiveTimeout = 0;
         _running = true;

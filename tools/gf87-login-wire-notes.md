@@ -43,6 +43,8 @@ KeyPacket tail: `D(1) D(1) C(0) D(seed)`. Seed ≠ 0 → cliente shuflea opcodes
 AuthLogin wire = `GameCipher(encode(0x2B) ‖ body)`. El “XOR constante” era `X = 0x2B ^ encode(0x2B)` (artefacto del chaining del cipher).  
 Implementado en `OpcodeObfuscator` + `GameClient.Connect`. S→C sin ofuscar.
 
+**Protect list GF:** solo `0x12` (CharacterSelect) y `0xB1` (NetPing). **No** proteger `0x11` (EnterWorld) ni `0xD0` (Ex): si se fuerza identidad en `0x11`, el server lo decodifica a otro opcode → silencio en L2Server + timeout `no UserInfo within 30s`. AuthLogin puede seguir OK porque el swap de protect casi no toca `0x2B`.
+
 ## «no time server» / LoginFail 19
 
 Retail reason **19** = `TIME_LEFT_EXPIRED` → «no time left on this account». Not AuthLogin key order.
