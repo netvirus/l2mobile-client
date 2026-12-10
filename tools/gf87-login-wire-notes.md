@@ -35,8 +35,13 @@ XOR-`00000035` 256-byte blob is **identical** in GF `Engine.dll`, `l2.exe`, `L2S
 
 ## CliExt
 
-OFF by default. PC pcap AuthLogin uses **XOR 0xA6** after GameCipher (not CliExt staticKey4/6).  
-Diego diagnostic: if CliExt is ON, **Version=6** works on PC, Version=4 does not — `L2_CLIEXT=1` + `CliExtVersion=6`.
+OFF by default. Diego: `[CliExt] Enabled=0`.
+
+## Opcode obfuscation (causa del “XOR 0xA6 / 0x0C”)
+
+KeyPacket tail: `D(1) D(1) C(0) D(seed)`. Seed ≠ 0 → cliente shuflea opcodes (MSVC LCG + Fisher–Yates, size 208).  
+AuthLogin wire = `GameCipher(encode(0x2B) ‖ body)`. El “XOR constante” era `X = 0x2B ^ encode(0x2B)` (artefacto del chaining del cipher).  
+Implementado en `OpcodeObfuscator` + `GameClient.Connect`. S→C sin ofuscar.
 
 ## «no time server» / LoginFail 19
 

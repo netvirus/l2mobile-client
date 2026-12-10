@@ -44,8 +44,9 @@ public sealed class GameClient : IDisposable
     /// <summary>Must match ServerExt.ini [CliExt] Version when UseCliExt is on (Diego: v6 worked, v4 did not).</summary>
     public static int CliExtVersion { get; set; } = 6;
 
-    /// <summary>GF87 only: after GameCipher on C→S, XOR every byte with this value.
-    /// Live PC capture 2026-12-09 (CliExt off): <c>0x0C</c>. Older pcap had <c>0xA6</c>. 0 = disabled. S→C never uses this.</summary>
+    /// <summary>Legacy diagnostic: after GameCipher on C→S, XOR every byte.
+    /// Superseded by <see cref="OpcodeObfuscator"/> (KeyPacket seed). Keep 0 unless L2_POST_XOR is set.
+    /// The old 0xA6/0x0C “constants” were <c>0x2B ^ encode(0x2B)</c> for that session’s seed — not a cipher key.</summary>
     public static byte PostCryptXor { get; set; }
 
     /// <summary>GF87 AuthLogin: if true, send PC layout 59B (extra D 0x52). If false, stock SdddddQ 55B.</summary>
@@ -69,9 +70,9 @@ public sealed class GameClient : IDisposable
             ProtocolId = "87";
             ClientRevision = Gf87Revision;
             LoginCrypt.UseHAuthDChecksum = true;
-            // Live PC CliExt=0 (2026-12-09): 59B + post-crypt XOR 0x0C. L2_POST_XOR / L2_AUTH_PC59 override.
+            // Live PC CliExt=0: 59B uid-first + D(0x52). Opcode shuffle from KeyPacket seed (not post-XOR).
             UsePcAuthLogin59 = Environment.GetEnvironmentVariable("L2_AUTH_PC59") is not "0" and not "false";
-            PostCryptXor = 0x0C;
+            PostCryptXor = 0;
             var xorEnv = Environment.GetEnvironmentVariable("L2_POST_XOR");
             if (!string.IsNullOrWhiteSpace(xorEnv))
             {
@@ -108,6 +109,7 @@ public sealed class GameClient : IDisposable
     private readonly NetworkStream _stream;
     private readonly object _sendLock = new();
     private GameCipher? _in, _out;
+    private OpcodeObfuscator? _opcodeObf;
     private readonly CliExtWire _cliExt = new();
     private Thread? _reader;
     private volatile bool _running;
@@ -158,10 +160,13 @@ public sealed class GameClient : IDisposable
         lock (_sendLock)
         {
             // CliExt (Enabled=1): checksum + GameCipher + CliExt XOR.
-            // GF87 CliExt=0 (VPS): GameCipher + optional PostCryptXor (live PC=0x0C). S→C never post-XORs.
+            // GF87 CliExt=0: obfuscate C→S opcodes from KeyPacket seed, then GameCipher.
+            // Optional L2_POST_XOR is a legacy wire-equivalent hack (op^X via cipher chain) — leave 0.
             bool cliExt = UseCliExt && _out is not null && body.Length > 0 && body[0] != 0x0E;
             if (cliExt) body = _cliExt.AppendChecksum(body);
             bool gameCrypt = _out is not null;
+            if (!cliExt && IsGf87 && gameCrypt && _opcodeObf is { Enabled: true } && body.Length > 0)
+                _opcodeObf.EncodeClientPacket(body);
             _out?.Encrypt(body);
             if (cliExt) CliExtWire.Xor(body, CliExtVersion);
             else if (IsGf87 && gameCrypt && PostCryptXor != 0)
@@ -207,8 +212,26 @@ public sealed class GameClient : IDisposable
         _in = new GameCipher(key);
         _out = new GameCipher(key);
 
+        // KeyPacket tail (GF): D(1) D(1) C(0) D(seed). Non-zero seed → client opcode shuffle.
+        _opcodeObf = null;
+        if (IsGf87)
+        {
+            try
+            {
+                r.D(); r.D(); r.C();
+                uint seed = unchecked((uint)r.D());
+                _opcodeObf = new OpcodeObfuscator(seed);
+                if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+                    World.DebugLog?.Invoke($"KeyPacket seed=0x{seed:x8} obf={_opcodeObf.Enabled} authOp=0x{_opcodeObf.Encode(0x2B):x2}");
+            }
+            catch (Exception)
+            {
+                _opcodeObf = null;
+            }
+        }
+
         // RequestLogin 0x2B (AuthLogin).
-        // Live PC CliExt=0 (2026-12-09): SddddddQ 59B uid-first + D(0x52) + Q0, then PostCryptXor.
+        // Live PC CliExt=0: SddddddQ 59B uid-first + D(0x52) + Q0; opcode obfuscated then GameCipher.
         // GoD 414: SdddddQd (uid-first + trailing D0).
         string account = Account.Trim().ToLowerInvariant();
         PacketWriter login;
@@ -227,7 +250,10 @@ public sealed class GameClient : IDisposable
                 .D(Language).Q(0).D(0);
         }
         if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
-            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} gf={(IsGf87 ? (UsePcAuthLogin59 ? "59+0x52" : "55") : "414")} xor=0x{PostCryptXor:x2} uid={Login.Uid} play={Login.OneTimeKey} sid={Login.LoginKey} len={login.ToArray().Length}");
+        {
+            int obfOp = _opcodeObf is { Enabled: true } ? _opcodeObf.Encode(0x2B) : 0x2B;
+            World.DebugLog?.Invoke($"AuthLogin 0x2B→0x{obfOp:x2} account={account} gf={(IsGf87 ? (UsePcAuthLogin59 ? "59+0x52" : "55") : "414")} postXor=0x{PostCryptXor:x2} uid={Login.Uid} play={Login.OneTimeKey} sid={Login.LoginKey} len={login.ToArray().Length}");
+        }
         Send(login.ToArray());
         try
         {
