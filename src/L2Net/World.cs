@@ -267,7 +267,9 @@ public sealed class World
     public byte[] QuestFlags = new byte[128];
     public bool QuestTaken(int quest) =>
         Quests.Exists(q => q.Quest == quest) || (quest >= 0 && quest / 8 < QuestFlags.Length && (QuestFlags[quest / 8] & (1 << (quest % 8))) != 0);
-    public Dictionary<int, (string Name, string Acronym, int Icon)> Macros { get; } = new();
+    /// <summary>Macro command: Type 1 skill, 3 action/chat text, 4 bar shortcut, 6 delay (ms in Id).</summary>
+    public readonly record struct MacroCmd(int Type, int Id, int Aux, string Text);
+    public Dictionary<int, (string Name, string Acronym, int Icon, List<MacroCmd> Commands)> Macros { get; } = new();
     /// <summary>Active effects (buffs, debuffs): skill, level, end time.</summary>
     public List<(int Skill, int Level, DateTime Until)> Effects { get; } = new();
     /// <summary>The last NPC dialog (NpcHtmlMessage); Version grows with every new page.</summary>
@@ -1170,8 +1172,27 @@ public sealed class World
                     break;
                 case "MacroList":
                     foreach (var m in f.ContainsKey("Macro ID") ? new List<Dictionary<string, object>> { f } : p.FirstList())
-                        if (I(m, "Macro ID") != 0)
-                            Macros[I(m, "Macro ID")] = (m.GetValueOrDefault("Name") as string ?? "", m.GetValueOrDefault("Acronym") as string ?? "", I(m, "Icon"));
+                    {
+                        int mid = I(m, "Macro ID");
+                        if (mid == 0) continue;
+                        var cmds = new List<MacroCmd>();
+                        if (m.TryGetValue("list:cmd_cnt", out var rawCmds) && rawCmds is List<Dictionary<string, object>> cmdRows)
+                        {
+                            foreach (var c in cmdRows)
+                            {
+                                int type = I(c, "Type");
+                                cmds.Add(type switch
+                                {
+                                    1 => new MacroCmd(1, I(c, "Skill"), 0, ""),
+                                    3 => new MacroCmd(3, 0, 0, c.GetValueOrDefault("Command") as string ?? ""),
+                                    4 => new MacroCmd(4, I(c, "Tab"), I(c, "Slot"), ""),
+                                    6 => new MacroCmd(6, I(c, "Delay"), 0, ""),
+                                    _ => new MacroCmd(type, I(c, "Skill"), I(c, "Tab"), c.GetValueOrDefault("Command") as string ?? ""),
+                                });
+                            }
+                        }
+                        Macros[mid] = (m.GetValueOrDefault("Name") as string ?? "", m.GetValueOrDefault("Acronym") as string ?? "", I(m, "Icon"), cmds);
+                    }
                     break;
                 case "AbnormalStatusUpdate":
                     Effects.Clear();

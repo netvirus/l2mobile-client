@@ -338,7 +338,8 @@ public partial class GameView : Node3D
         }
         // Desktop check: L2_FAKESESS=a,b,c shows the window buttons of several characters (the first one active).
         if (System.Environment.GetEnvironmentVariable("L2_FAKESESS") is { Length: > 0 } fakeSess) SetSessions(fakeSess.Split(',').ToList(), 0);
-        ShowNotice(_geo is null ? Lang.T("No geodata on the phone: the ground is flat.") : "");
+        // Informational only: without *_conv.dat the client walks on a flat plane (no heightmap). Not an error.
+        if (_geo is null) ShowNotice(Lang.T("No heightmap on this device: movement uses a flat ground."));
     }
 
     // ------------------------------------------------------------------ several game windows (characters) in one client

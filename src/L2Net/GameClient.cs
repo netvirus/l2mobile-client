@@ -764,7 +764,19 @@ public sealed class GameClient : IDisposable
     }
 
     /// <summary>A link of an NPC dialog: "bypass -h cmd" sends cmd, "link file" asks for another page.</summary>
+    /// <summary>RequestBypassToServer (0x23). L2OFF/L2J HTML form is usually "-h …"; chat //cmds are normalized by the HUD.</summary>
     public void Bypass(string command) => Send(new PacketWriter(0x23).S(command).ToArray());
+
+    /// <summary>GM chat //cmd → Bypass. <c>//admin</c> → <c>-h admin_admin</c>; <c>//hide off</c> → <c>-h admin_hide off</c>.</summary>
+    public void AdminBypass(string slashCommand)
+    {
+        string cmd = slashCommand.Trim();
+        if (cmd.StartsWith("//")) cmd = cmd[2..].Trim();
+        if (cmd.Length == 0) return;
+        if (!cmd.StartsWith("admin_", StringComparison.OrdinalIgnoreCase)) cmd = "admin_" + cmd;
+        if (!cmd.StartsWith("-h ", StringComparison.OrdinalIgnoreCase)) cmd = "-h " + cmd;
+        Bypass(cmd);
+    }
     public void LinkHtml(string file) => Send(new PacketWriter(0x22).S(file).ToArray());
     /// <summary>The links of a tutorial window (.premium...): "link x" is TutorialLinkHtml 0x85, a command TutorialPassCmdToServer 0x86.</summary>
     public void TutorialLink(string link) => Send(new PacketWriter(0x85).D(1).S(link).ToArray());   // 414: a window type dword before the link

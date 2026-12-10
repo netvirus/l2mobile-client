@@ -1514,7 +1514,7 @@ public partial class GameView
 		grid.AddThemeConstantOverride("h_separation", 2);
 		w.Body.AddChild(grid);
 		foreach (var (id, m) in _world.Macros.OrderBy(kv => kv.Key))
-			grid.AddChild(L2Ui.Slot(null, m.Acronym, () => ShowNotice($"Macro «{m.Name}»: {Lang.T("Macros run only in the PC client for now.")}"), 38, m.Name,
+			grid.AddChild(L2Ui.Slot(null, m.Acronym, () => RunMacro(id), 38, m.Name,
 				new ShortcutDrag { Type = 4, Id = id }));
 		w.Body.AddChild(L2Ui.Label(Lang.T("Drag a macro to the shortcut bar. Create and edit macros in the PC client."), L2Ui.Small, L2Ui.Dim));
 	}

@@ -229,7 +229,8 @@ public sealed partial class CharSelectScreen : Control
         _sp = L2Ui.Label("", 12, Colors.White, true);
         _rep = L2Ui.Label("", 12, Colors.White, true);
         foot.AddChild(L2Ui.Label("SP", 12, Colors.White, true)); foot.AddChild(_sp);
-        foot.AddChild(L2Ui.Label("Fame", 12, Colors.White, true)); foot.AddChild(_rep);
+        // GF CharSelectInfo has Karma, not Fame/CP — show Karma; CP is only available in-game (UserInfo).
+        foot.AddChild(L2Ui.Label("Karma", 12, Colors.White, true)); foot.AddChild(_rep);
         panel.AddChild(foot);
         // arrows to the neighbouring characters
         Arrow("‹", -1, 0);

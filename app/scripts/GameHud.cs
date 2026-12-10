@@ -425,19 +425,17 @@ public partial class GameView
             System.IO.File.AppendAllText(System.IO.Path.Combine(OS.GetUserDataDir(), "loc.log"), $"{DateTime.Now:HH:mm:ss} {_world.Me.X},{_world.Me.Y},{_world.Me.Z}\n");
             return;
         }
-        // GM //commands: while invisible the server often refuses Say2; Bypass still reaches AdminCommandHandler.
+        // GM //commands: while invisible the server often refuses Say2; Bypass (-h admin_…) reaches AdminCommandHandler.
         if (text.StartsWith("//"))
         {
-            string cmd = text[2..].Trim();
-            if (cmd.Length == 0) return;
-            // //admin → admin_admin; //hide off → admin_hide off
-            string bypass = cmd.StartsWith("admin_", StringComparison.OrdinalIgnoreCase) ? cmd : "admin_" + cmd;
-            string b = bypass;
+            string cmd = text.Trim();
+            if (cmd.Length <= 2) return;
             System.Threading.Tasks.Task.Run(() =>
             {
-                try { _client?.Bypass(b); }
+                try { _client?.AdminBypass(cmd); }
                 catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); }
             });
+            ShowNotice($"{Lang.T("Sent")}: {cmd}");
             return;
         }
         // the client's prefixes pick the channel: "name text a private message, ! shout, # party, @ clan, + trade,
@@ -818,7 +816,60 @@ public partial class GameView
             case 1: Safe(() => _client!.UseItem(sc.Id)); break;
             case 2: Safe(() => _client!.UseSkill(sc.Id, _ctrlOn, TakeShift())); break;
             case 3: DoAction(sc.Id); break;
-            default: ShowNotice(Lang.T("Macros run only in the PC client for now.")); break;
+            case 4: RunMacro(sc.Id); break;
+            default: ShowNotice(Lang.T("Unknown shortcut type.")); break;
+        }
+    }
+
+    /// <summary>Run a server macro (skills, //admin chat lines, bar shortcuts). Delays are skipped on mobile.</summary>
+    private void RunMacro(int macroId)
+    {
+        List<World.MacroCmd> cmds;
+        string name;
+        lock (_world.Sync)
+        {
+            if (!_world.Macros.TryGetValue(macroId, out var m))
+            {
+                ShowNotice(Lang.T("Macro not found."));
+                return;
+            }
+            name = m.Name;
+            cmds = m.Commands;
+        }
+        if (cmds.Count == 0)
+        {
+            // Fallback: macros named //admin / //hide … still work via Bypass without parsed lines.
+            if (name.StartsWith("//")) { Safe(() => _client!.AdminBypass(name)); ShowNotice($"{Lang.T("Sent")}: {name}"); return; }
+            ShowNotice($"Macro «{name}»: {Lang.T("No commands in this macro.")}");
+            return;
+        }
+        foreach (var c in cmds)
+        {
+            switch (c.Type)
+            {
+                case 1:
+                    Safe(() => _client!.UseSkill(c.Id, _ctrlOn, TakeShift()));
+                    break;
+                case 3:
+                {
+                    string line = c.Text.Trim();
+                    if (line.Length == 0) break;
+                    if (line.StartsWith("//")) Safe(() => _client!.AdminBypass(line));
+                    else if (line.StartsWith("bypass", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string b = line["bypass".Length..].Trim();
+                        Safe(() => _client!.Bypass(b));
+                    }
+                    else Safe(() => _client!.Say(line));
+                    break;
+                }
+                case 4:
+                    // Tab/Slot from MacroList (schema PlusOne): treat as page + index on the 12-slot pages.
+                    UseShortcut(Math.Max(0, c.Id) * 12 + Math.Clamp(c.Aux, 0, 11));
+                    break;
+                case 6:
+                    break; // delay ignored on mobile
+            }
         }
     }
 
