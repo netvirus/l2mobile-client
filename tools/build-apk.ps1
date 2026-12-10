@@ -6,7 +6,8 @@
 # project.godot and export_presets.cfg get the version and the URL only for the export and are put back after it.
 # Does not touch the phone.
 param(
-    [Parameter(Mandatory = $true)][string]$AssetsUrl,
+    # Empty string = no AssetSync (use tools\push-assets.ps1 / push-geo.ps1 for local installs)
+    [Parameter(Mandatory = $true)][AllowEmptyString()][string]$AssetsUrl,
     [string]$Variant = 'god',
     [string]$Project = 'D:\L2-MOBILE-CLIENT\app',
     [switch]$DryRun
@@ -33,7 +34,15 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $env:JAVA_HOME = "$tools\jdk17"
 $godot = "$tools\godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe"
+# Prefer README's 35.0.1; fall back to whatever build-tools is installed (36.x / 37.x on Diego)
 $bt = "$tools\android-sdk\build-tools\35.0.1"
+if (-not (Test-Path $bt)) {
+    $btCandidate = Get-ChildItem "$tools\android-sdk\build-tools" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $btCandidate) { throw "No Android build-tools under $tools\android-sdk\build-tools" }
+    $bt = $btCandidate.FullName
+    "using build-tools $($btCandidate.Name) (35.0.1 not present)"
+}
 $apk = Join-Path $Project 'build.apk'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $presets = "$Project\export_presets.cfg"
@@ -67,8 +76,29 @@ finally {
 Select-String -Path $log -Pattern 'ERROR' | Where-Object { $_.Line -notmatch 'shutdown_adb|include_filter|exclude_filter|project icon' } | ForEach-Object Line
 if (-not (Test-Path $apk) -or (Get-Item $apk).LastWriteTime -lt $started) { throw "Export failed: $apk was not written (log: $log)" }
 
-# the same debug key as every earlier build: install -r over them works
-Copy-Item $apk $Out
+# Godot Mono one-click export packs .a/.jar/.dex under lib/<abi>/; Android then rejects the APK as invalid.
+# Keep only real .so natives, drop META-INF (resign), zipalign, then sign with the shared debug key.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$stripped = Join-Path $env:TEMP ("l2mobile-strip-{0}.apk" -f $PID)
+$aligned = Join-Path $env:TEMP ("l2mobile-align-{0}.apk" -f $PID)
+Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
+$zin = [IO.Compression.ZipFile]::OpenRead($apk)
+$zoutFs = [IO.File]::Open($stripped, [IO.FileMode]::Create)
+$zout = New-Object IO.Compression.ZipArchive($zoutFs, [IO.Compression.ZipArchiveMode]::Create)
+$removed = 0
+foreach ($e in $zin.Entries) {
+    if ($e.FullName -like 'META-INF/*') { continue }
+    if ($e.FullName -like 'lib/*' -and $e.FullName -notmatch '\.so$') { $removed++; continue }
+    $ne = $zout.CreateEntry($e.FullName, [IO.Compression.CompressionLevel]::Optimal)
+    $es = $e.Open(); $ns = $ne.Open(); $es.CopyTo($ns); $ns.Dispose(); $es.Dispose()
+}
+$zout.Dispose(); $zoutFs.Dispose(); $zin.Dispose()
+"stripped $removed non-.so lib entries"
+& "$bt\zipalign.exe" -f -p 4 $stripped $aligned
+if ($LASTEXITCODE) { throw 'zipalign failed' }
+Copy-Item $aligned $Out -Force
+Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
 & "$bt\apksigner.bat" sign --ks "$tools\android-debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey --v4-signing-enabled false $Out
 if ($LASTEXITCODE) { throw 'apksigner sign failed' }
 & "$bt\apksigner.bat" verify $Out
