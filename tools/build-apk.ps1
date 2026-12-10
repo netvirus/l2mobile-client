@@ -110,9 +110,11 @@ if ($LASTEXITCODE) { throw 'strip failed' }
 if ($LASTEXITCODE) { throw 'zipalign failed' }
 Copy-Item $aligned $Out -Force
 Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
-$godotKs = Join-Path $env:APPDATA 'Godot\keystores\debug.keystore'
-if (-not (Test-Path $godotKs)) { $godotKs = "$tools\android-debug.keystore" }
-& "$bt\apksigner.bat" sign --ks $godotKs --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --v4-signing-enabled false $Out
+# Prefer tools\android-debug.keystore: historical F:\ / releases APKs used it, so phone updates match.
+# Fall back to Godot's debug keystore only if ours is missing (same alias/pass).
+$signKs = "$tools\android-debug.keystore"
+if (-not (Test-Path $signKs)) { $signKs = Join-Path $env:APPDATA 'Godot\keystores\debug.keystore' }
+& "$bt\apksigner.bat" sign --ks $signKs --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --v4-signing-enabled false $Out
 if ($LASTEXITCODE) { throw 'apksigner sign failed' }
 & "$bt\apksigner.bat" verify $Out
 if ($LASTEXITCODE) { throw 'apksigner verify failed' }
