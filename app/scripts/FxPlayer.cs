@@ -73,7 +73,9 @@ public static class FxPlayer
 
     internal static Shader ShaderFor(string blend)
     {
-        if (Shaders.TryGetValue(blend, out var s)) return s;
+        // v2: L2 particle textures often keep opaque alpha with black = empty; old ALPHA=col.a showed square PNGs.
+        string key = blend + "|v2";
+        if (Shaders.TryGetValue(key, out var s)) return s;
         string mode = blend switch { "mix" => "blend_mix", "mul" => "blend_mul", "sub" => "blend_sub", _ => "blend_add" };
         s = new Shader
         {
@@ -83,10 +85,19 @@ public static class FxPlayer
                    "void vertex() {\n  col = COLOR;\n  float f = INSTANCE_CUSTOM.x;\n" +
                    "  UV = (UV + vec2(mod(f, frames.x), floor(f / frames.x))) / frames;\n}\n" +
                    "void fragment() {\n  vec4 t = texture(tex, UV);\n" +
-                   (blend == "mul" ? "  ALBEDO = mix(vec3(1.0), t.rgb * col.rgb, col.a);\n  ALPHA = 1.0;\n"
-                                   : "  ALBEDO = t.rgb * col.rgb;\n  ALPHA = clamp(col.a * (tex_alpha ? t.a : 1.0), 0.0, 1.0);\n") + "}\n",
+                   (blend == "mul"
+                       ? "  ALBEDO = mix(vec3(1.0), t.rgb * col.rgb, col.a);\n  ALPHA = 1.0;\n"
+                       : "  float lum = max(max(t.r, t.g), t.b);\n" +
+                         "  float coverage = tex_alpha ? t.a : 1.0;\n" +
+                         // Opaque-alpha + black background (common after DAT→PNG): fall back to luminance so quads vanish.
+                         "  if (tex_alpha && t.a > 0.98) coverage *= smoothstep(0.0, 0.1, lum);\n" +
+                         "  else if (!tex_alpha) coverage *= smoothstep(0.0, 0.06, lum);\n" +
+                         "  ALBEDO = t.rgb * col.rgb;\n" +
+                         "  ALPHA = clamp(col.a * coverage, 0.0, 1.0);\n" +
+                         "  if (ALPHA < 0.02) discard;\n") +
+                   "}\n",
         };
-        Shaders[blend] = s;
+        Shaders[key] = s;
         return s;
     }
 
@@ -95,6 +106,7 @@ public static class FxPlayer
         var m = new ShaderMaterial { Shader = ShaderFor(blend) };
         m.SetShaderParameter("tex", tex);
         m.SetShaderParameter("frames", new Vector2(hu, hv));
+        // mix (AlphaBlend) and explicit alpha meshes read the alpha channel; add/sub still black-key via luminance.
         m.SetShaderParameter("tex_alpha", texAlpha || blend == "mix");
         return m;
     }
