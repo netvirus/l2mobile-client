@@ -86,6 +86,9 @@ public partial class Main : Node
         foreach (var s in _sessions)
             if (s != _current && !s.Lost && s.View is { } bg && IsInstanceValid(bg) && bg.Suspended) bg.BackgroundTick(delta);
         if (_scroll == null || !IsInstanceValid(_scroll)) return;
+        // Desktop (Windows/ANGLE): VirtualKeyboardGetHeight() logs a WARNING+stack every frame and freezes the editor.
+        // Only query the OS keyboard inset on mobile.
+        if (OS.GetName() is not ("Android" or "iOS")) return;
         // Keyboard height comes in window pixels; the UI works in canvas units (stretch mode expand).
         int keyboard = DisplayServer.VirtualKeyboardGetHeight();
         float scale = GetViewport().GetVisibleRect().Size.Y / Math.Max(1, DisplayServer.WindowGetSize().Y);
