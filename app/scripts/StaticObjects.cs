@@ -44,8 +44,9 @@ public partial class StaticObjects : Node3D
     private readonly List<(Node3D Node, string File, List<Transform3D> Transforms)> _camPending = new();
     private const float CameraRadius = 3500f;
 
-    /// <summary>Zones, chunks or meshes still loading (the loading screen waits for them).</summary>
-    public bool Busy => _loadingZones.Count > 0 || _building.Count > 0 || MeshWaiting.Count > 0;
+    /// <summary>Zone indexes still loading. Do NOT include MeshWaiting: after travel/hide-off hundreds of
+    /// static GLBs stream in the background and would pin "Loading textures..." (and block input) forever.</summary>
+    public bool Busy => _loadingZones.Count > 0;
 
     public void Update(double x, double y)
     {
