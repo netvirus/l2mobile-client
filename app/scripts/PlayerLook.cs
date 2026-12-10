@@ -299,42 +299,44 @@ uniform float strength = 1.0;
 varying float along;
 void vertex() { along = VERTEX.x; }
 void fragment() {
+    // Soft heated-metal rim on the blade tip only — not a solid neon slab over the whole head.
     float blade = smoothstep(from_x, to_x, along);
-    float pulse = 0.75 + 0.25 * sin(TIME * 3.0 + along * 0.6);
-    float rim = pow(1.0 - abs(dot(NORMAL, VIEW)), 1.5);
-    ALBEDO = glow.rgb * blade * pulse * strength * (0.45 + rim);
-    ALPHA = glow.a * blade;
+    blade *= blade; // tighter tip falloff
+    float pulse = 0.82 + 0.18 * sin(TIME * 2.4 + along * 0.5);
+    float rim = pow(clamp(1.0 - abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.2);
+    float light = blade * pulse * strength * (0.25 + rim * 0.9);
+    ALBEDO = glow.rgb * light;
+    ALPHA = glow.a * blade * (0.35 + rim * 0.55);
 }",
     };
 
-    /// <summary>Glow of an enchanted weapon, by enchant level as in the client: a soft white from +1, blue from +4,
-    /// violet from +7, red from +10, gold from +16.</summary>
-    /// <summary>Glow of an enchanted weapon from +1: dark blue, then a new colour with every level.</summary>
+    /// <summary>Weapon enchant tint by level (PC-client-ish crystal hues). Kept translucent so the mesh stays readable.</summary>
     private static readonly Color[] EnchantColors =
     {
-        new(0.05f, 0.12f, 0.75f),   // +1 dark blue
-        new(0.10f, 0.30f, 1.00f),   // +2 blue
-        new(0.10f, 0.60f, 1.00f),   // +3 sky blue
-        new(0.10f, 0.90f, 1.00f),   // +4 cyan
-        new(0.10f, 1.00f, 0.65f),   // +5 aquamarine
-        new(0.20f, 1.00f, 0.25f),   // +6 green
-        new(0.65f, 1.00f, 0.15f),   // +7 lime
-        new(1.00f, 0.95f, 0.15f),   // +8 yellow
-        new(1.00f, 0.60f, 0.10f),   // +9 orange
-        new(1.00f, 0.20f, 0.10f),   // +10 red
-        new(0.90f, 0.05f, 0.35f),   // +11 crimson
-        new(1.00f, 0.15f, 0.80f),   // +12 magenta
-        new(0.70f, 0.20f, 1.00f),   // +13 purple
-        new(0.45f, 0.15f, 1.00f),   // +14 violet
+        new(0.25f, 0.45f, 1.00f),   // +1 blue
+        new(0.30f, 0.55f, 1.00f),   // +2
+        new(0.35f, 0.70f, 1.00f),   // +3
+        new(0.35f, 0.85f, 1.00f),   // +4 cyan
+        new(0.30f, 1.00f, 0.75f),   // +5
+        new(0.35f, 1.00f, 0.40f),   // +6 green
+        new(0.70f, 1.00f, 0.30f),   // +7
+        new(1.00f, 0.95f, 0.30f),   // +8 yellow
+        new(1.00f, 0.70f, 0.25f),   // +9
+        new(1.00f, 0.35f, 0.25f),   // +10 red
+        new(1.00f, 0.25f, 0.45f),   // +11
+        new(1.00f, 0.35f, 0.85f),   // +12 magenta (soft)
+        new(0.75f, 0.35f, 1.00f),   // +13
+        new(0.55f, 0.30f, 1.00f),   // +14
         new(1.00f, 1.00f, 1.00f),   // +15 white
-        new(1.00f, 0.85f, 0.35f),   // +16 and more: gold
+        new(1.00f, 0.88f, 0.45f),   // +16+ gold
     };
 
     public static Color? EnchantColor(int enchant)
     {
         if (enchant <= 0) return null;
         var c = EnchantColors[Math.Min(enchant, EnchantColors.Length) - 1];
-        c.A = Math.Clamp(0.5f + enchant * 0.03f, 0.5f, 0.9f);
+        // Keep alpha modest: high enchants used to paint an opaque neon blob over the weapon.
+        c.A = Math.Clamp(0.28f + enchant * 0.015f, 0.28f, 0.55f);
         return c;
     }
 
@@ -353,13 +355,13 @@ void fragment() {
             {
                 foreach (var mi in NpcModels.FindAll<MeshInstance3D>(weapon))
                 {
-                    // the blade (or the head of a blunt weapon) is the far part along the weapon's long axis
+                    // Glow only the tip of the mesh (blade / spear head), not a solid slab over the whole weapon.
                     var box = mi.GetAabb();
                     var glow = new ShaderMaterial { Shader = BladeShader };
                     glow.SetShaderParameter("glow", c);
-                    glow.SetShaderParameter("from_x", box.Position.X + box.Size.X * 0.28f);
-                    glow.SetShaderParameter("to_x", box.Position.X + box.Size.X * 0.45f);
-                    glow.SetShaderParameter("strength", Math.Clamp(0.6f + enchant * 0.07f, 0.6f, 1.8f));
+                    glow.SetShaderParameter("from_x", box.Position.X + box.Size.X * 0.55f);
+                    glow.SetShaderParameter("to_x", box.Position.X + box.Size.X * 0.92f);
+                    glow.SetShaderParameter("strength", Math.Clamp(0.45f + enchant * 0.035f, 0.45f, 1.05f));
                     mi.MaterialOverlay = glow;
                 }
             }
