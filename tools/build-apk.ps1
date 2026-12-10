@@ -99,7 +99,10 @@ $zout.Dispose(); $zoutFs.Dispose(); $zin.Dispose()
 if ($LASTEXITCODE) { throw 'zipalign failed' }
 Copy-Item $aligned $Out -Force
 Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
-& "$bt\apksigner.bat" sign --ks "$tools\android-debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey --v4-signing-enabled false $Out
+# Same keystore Godot uses for debug exports — required to update over an already-installed APK.
+$godotKs = Join-Path $env:APPDATA 'Godot\keystores\debug.keystore'
+if (-not (Test-Path $godotKs)) { $godotKs = "$tools\android-debug.keystore" }
+& "$bt\apksigner.bat" sign --ks $godotKs --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --v4-signing-enabled false $Out
 if ($LASTEXITCODE) { throw 'apksigner sign failed' }
 & "$bt\apksigner.bat" verify $Out
 if ($LASTEXITCODE) { throw 'apksigner verify failed' }
