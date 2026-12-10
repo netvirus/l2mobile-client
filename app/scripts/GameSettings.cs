@@ -124,7 +124,7 @@ public static class GameSettings
         VolTutorial = (float)c.GetValue("sound", "tutorial", VolTutorial).AsDouble();
         Mute = c.GetValue("sound", "mute", Mute).AsBool();
         Language = c.GetValue("game", "language", Language).AsString();
-        if (Language == "en") Language = "es"; // legacy English UI → Español
+        if (Language == "ru") Language = "en"; // legacy Russian UI → English
         CameraDistance = (float)c.GetValue("camera", "distance", CameraDistance).AsDouble();
         CameraPitch = (float)c.GetValue("camera", "pitch", CameraPitch).AsDouble();
         if (c.HasSection("bar"))

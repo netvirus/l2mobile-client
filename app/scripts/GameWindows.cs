@@ -1938,9 +1938,9 @@ public partial class GameView
 		game.AddChild(L2Ui.Header(Lang.T("Shortcut bar")));
 		Check(game, "Lock the shortcut bar", GameSettings.LockBar, v => GameSettings.LockBar = v);
 		game.AddChild(L2Ui.Header(Lang.T("Language")));
-		Option(game, "Language", new[] { "Русский", "Español" }, GameSettings.Language == "es" ? 1 : 0, v =>
+		Option(game, "Language", new[] { "English", "Español" }, GameSettings.Language == "es" ? 1 : 0, v =>
 		{
-			GameSettings.Language = v == 1 ? "es" : "ru";
+			GameSettings.Language = v == 1 ? "es" : "en";
 			CallDeferred(MethodName.ChangeLanguage);
 		});
 		game.AddChild(L2Ui.Label(Lang.T("The server sends NPC dialogs in the login language: they change after the next login."), L2Ui.Small, L2Ui.Dim).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(480, 0); }));

@@ -125,12 +125,12 @@ public partial class Main : Node
         if (CrashReport.TakePending() is { } crash) CallDeferred(nameof(ShowCrash), crash);
         LoadSettings();
         GameSettings.Load();
-        // Default UI language Español (project.godot [l2] language); saved game.cfg still wins once set.
+        // Default UI language from project.godot [l2] language; saved game.cfg still wins once set.
         if (ProjectSettings.HasSetting("l2/language"))
         {
             string lang = ProjectSettings.GetSetting("l2/language", "es").AsString();
-            if (lang == "en") lang = "es"; // legacy project setting
-            if (lang is "es" or "ru") GameSettings.Language = lang;
+            if (lang == "ru") lang = "en"; // legacy Russian UI → English
+            if (lang is "es" or "en") GameSettings.Language = lang;
         }
         AddChild(new Audio { Name = "Audio" });   // music and sounds of the client, for every screen
         // Desktop check without a server: L2_REPLAY=<capture.bin> [L2_REPLAY_SKIP=n] [L2_SHOT=png, L2_QUIT=1].
@@ -494,12 +494,12 @@ public partial class Main : Node
         remember = new CheckBox { Text = Lang.T("Remember password"), ButtonPressed = _remember };
         // the language of the client and of the server's texts (applied at login)
         var lang = new OptionButton();
-        lang.AddItem("Русский");
+        lang.AddItem("English");
         lang.AddItem("Español");
         lang.Selected = GameSettings.Language == "es" ? 1 : 0;
         lang.ItemSelected += i =>
         {
-            GameSettings.Language = i == 1 ? "es" : "ru";
+            GameSettings.Language = i == 1 ? "es" : "en";
             GameSettings.Save();
             ShowLogin("");
         };

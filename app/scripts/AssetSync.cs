@@ -23,7 +23,7 @@ using Godot;
 /// Without the server the game starts with the files it has when a sync was ever complete.
 /// URL: L2_ASSET_URL, else user://settings.cfg [assets] url, else project setting l2/assets_url; empty = off.
 /// Off on the PC unless L2_ASSET_URL is set (then L2_ASSETS names the folder to fill).
-/// UI strings use English keys; runtime language is Español or Русский.
+/// UI strings use English keys; runtime language is English or Español.
 /// </summary>
 public partial class AssetSync : CanvasLayer
 {

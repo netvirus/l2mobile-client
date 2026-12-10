@@ -1,18 +1,17 @@
 using System.Collections.Generic;
 
 /// <summary>Mobile client UI strings. Source keys in code are English.
-/// GameSettings.Language: "es" Español, "ru" Русский; otherwise the English key is shown.</summary>
+/// GameSettings.Language: "en" English, "es" Español.</summary>
 public static class Lang
 {
 	public static string T(string key) => GameSettings.Language switch
 	{
 		"es" when Es.TryGetValue(key, out var es) => es,
-		"ru" when Ru.TryGetValue(key, out var ru) => ru,
 		_ => key,
 	};
 
-	/// <summary>Non-Russian UI: use English client tables / western logo.</summary>
-	public static bool English => GameSettings.Language != "ru";
+	/// <summary>English UI (not Español): western client tables / logo.</summary>
+	public static bool English => GameSettings.Language != "es";
 
 	private static readonly Dictionary<string, string> Es = new()
 	{

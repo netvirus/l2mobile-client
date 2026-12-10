@@ -75,9 +75,10 @@ public static class Assets
     private static readonly Dictionary<string, Texture2D?> Textures = new();
     private static readonly Dictionary<string, Image?> Images = new();
 
-    /// <summary>Language table: x.en.tsv next to x.tsv when the UI is not Russian (Español uses western tables).</summary>
+    /// <summary>Language table: x.en.tsv next to x.tsv for English/Español UI (western client tables).</summary>
     public static string Localized(string rel)
     {
+        // Both en and es use western (.en) tables; only a legacy "ru" cfg would keep Russian TSV.
         if (GameSettings.Language != "ru")
         {
             string en = PathOf(System.IO.Path.ChangeExtension(rel, ".en" + System.IO.Path.GetExtension(rel)));
