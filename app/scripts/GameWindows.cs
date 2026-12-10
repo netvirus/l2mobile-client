@@ -2148,6 +2148,17 @@ public partial class GameView
     /// gatekeeper list), the text between them rich text.</summary>
     private void FillHtml(Container body, string bb, float width, bool tutorial = false)
     {
+        // L2 HTML <edit var="x"> / <multiedit>: values substitute $x in bypass (offline buffer, shops…).
+        var edits = new Dictionary<string, LineEdit>(StringComparer.OrdinalIgnoreCase);
+        string SubVars(string cmd)
+        {
+            foreach (var (name, edit) in edits)
+            {
+                string v = edit.Text.Trim();
+                cmd = System.Text.RegularExpressions.Regex.Replace(cmd, @"\$" + System.Text.RegularExpressions.Regex.Escape(name) + @"\b", v, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
+            return cmd;
+        }
         void Go(string link)
         {
             // the client closes the window itself on its own "close" links ("link tutorial_close_0" of the Close window button
@@ -2161,22 +2172,38 @@ public partial class GameView
             }
             if (tutorial)
             {
-                if (link.StartsWith("bypass:")) Safe(() => _client!.TutorialPass(link[7..]));
+                if (link.StartsWith("bypass:")) Safe(() => _client!.TutorialPass(SubVars(link[7..])));
                 else if (link.StartsWith("link:")) Safe(() => { _client!.TutorialLink(link[5..]); });
                 return;
             }
-            if (link.StartsWith("bypass:")) Safe(() => _client!.Bypass(link[7..]));
+            if (link.StartsWith("bypass:")) Safe(() => _client!.Bypass(SubVars(link[7..])));
             else if (link.StartsWith("link:")) Safe(() => _client!.LinkHtml(link[5..]));
         }
-        var parts = System.Text.RegularExpressions.Regex.Split(bb, "(\u0001[^\u0002]*\u0002[^\u0003]*\u0003)");
+        // markers: \u0001 link \u0002 label \u0003  |  \u0006 varName \u0007  (edit field)
+        var parts = System.Text.RegularExpressions.Regex.Split(bb, "(\u0001[^\u0002]*\u0002[^\u0003]*\u0003|\u0006[^\u0007]*\u0007)");
         foreach (var part in parts)
         {
             if (part.Length == 0) continue;
+            if (part[0] == '\u0006')
+            {
+                string varName = part[1..^1].Trim();
+                if (varName.Length == 0) continue;
+                var edit = new LineEdit
+                {
+                    PlaceholderText = varName,
+                    CustomMinimumSize = new Vector2(width - 10, 28),
+                    SizeFlagsHorizontal = Control.SizeFlags.Fill,
+                };
+                edit.AddThemeFontSizeOverride("font_size", L2Ui.Font);
+                body.AddChild(edit);
+                edits[varName] = edit;
+                continue;
+            }
             if (part[0] == '\u0001')
             {
                 int a = part.IndexOf('\u0002');
                 string link = part[1..a], label = part[(a + 1)..^1].Trim();
-                if (label.Length == 0) continue;
+                if (label.Length == 0) label = "…";
                 var b = L2Ui.Button(label, () => Go(link), width - 10);
                 b.CustomMinimumSize = new Vector2(width - 10, 26);
                 b.Alignment = HorizontalAlignment.Left;
@@ -2296,6 +2323,13 @@ public partial class GameView
                 case "button" when !close:
                     sb.Append($"\n\u0001{Link(Attr("action"))}\u0002{Attr("value")}\u0003\n");
                     break;
+                case "edit" when !close:
+                case "multiedit" when !close:
+                {
+                    string varName = Attr("var");
+                    if (varName.Length > 0) sb.Append($"\u0006{varName}\u0007");
+                    break;
+                }
                 case "title" when !close:
                     int end = s.IndexOf("</title>", pos, StringComparison.OrdinalIgnoreCase);
                     if (end > 0) pos = end;

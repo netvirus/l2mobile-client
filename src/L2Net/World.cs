@@ -571,14 +571,15 @@ public sealed class World
         for (int i = 0; i < count && i < 10; i++)
         {
             int type = r.D();
+            // Unknown GF param types: skip one dword and keep the message (throwing dropped the whole line → "#id").
             object v = type switch
             {
                 0 or 12 => r.S(),
                 6 => r.Q(),
                 4 => (r.D(), r.D()),
                 7 => (r.D(), r.D(), r.D()),
-                1 or 2 or 3 or 5 or 8 or 9 or 10 or 11 or 13 or 15 => (object)r.D(),
-                _ => throw new System.IO.InvalidDataException($"sysmsg param type {type}"),
+                1 or 2 or 3 or 5 or 8 or 9 or 10 or 11 or 13 or 14 or 15 or 16 => (object)r.D(),
+                _ => r.Left >= 4 ? (object)r.D() : 0,
             };
             args.Add(type == 2 ? ("npc", v) : type == 3 || type == 8 ? ("item", v) : type == 4 ? ("skill", v) : type == 13 ? ("sysstring", v) : type == 9 ? ("element", v) : type == 5 ? ("castle", v) : v);
         }

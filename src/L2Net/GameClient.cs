@@ -498,7 +498,17 @@ public sealed class GameClient : IDisposable
                 if (GfWire.TryParseItems(body, inventoryUpdate: body[0] == 0x21) is { } parsed)
                 {
                     GfWire.ApplyItemList(World, parsed.Rows, replace: body[0] == 0x11);
-                    World.DebugLog?.Invoke($"GF {((body[0] == 0x11) ? "ItemList" : "InvUpd")} layout={parsed.Layout} {parsed.Detail}");
+                    int eq = parsed.Rows.Count(r => r.Equipped != 0);
+                    World.DebugLog?.Invoke($"GF {((body[0] == 0x11) ? "ItemList" : "InvUpd")} layout={parsed.Layout} {parsed.Detail} equipped={eq}");
+                    // Visible breadcrumb in chat so PC/editor runs show wire success without adb.
+                    if (body[0] == 0x11)
+                    {
+                        lock (World.Sync)
+                        {
+                            World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Inventario: {parsed.Rows.Count} ítems ({eq} equipados) [{parsed.Layout}]", "#7fc8ff"));
+                            if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                        }
+                    }
                     PacketReceived?.Invoke(new Packet { Opcode = $"0x{body[0]:X2}", Name = body[0] == 0x11 ? "ItemList" : "InventoryUpdate", Ok = true, Raw = body }, body);
                     return;
                 }
