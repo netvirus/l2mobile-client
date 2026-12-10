@@ -191,34 +191,135 @@ public static class GfWire
         return null;
     }
 
-    /// <summary>MagicSkillUse 0x48 (GF/NetPro): fixed head + h count of unknown H + target xyz.</summary>
+    /// <summary>MagicSkillUse 0x48. NetPro has Slot+c+ReuseGroup; many L2OFF GF builds use the shorter
+    /// L2J layout (no Slot / no ReuseGroup). Score candidates and pick the sanest skill/hit.</summary>
     public static (int Caster, int Target, int Skill, int HitMs, int Reuse)? TryParseMagicSkillUse(byte[] body)
     {
-        if (body.Length < 55 || body[0] != 0x48) return null;
+        if (body.Length < 37 || body[0] != 0x48) return null;
+        (int Caster, int Target, int Skill, int HitMs, int Reuse)? best = null;
+        int bestScore = int.MinValue;
+
+        void Consider(int caster, int target, int skill, int hit, int reuse)
+        {
+            if (caster == 0 || skill <= 0 || skill > 100_000) return;
+            if (hit is < 0 or > 120_000) return;
+            if (reuse is < 0 or > 3_600_000) return;
+            // Prefer real skill ids and typical cast times (buffs/heals ~1–6 s).
+            int score = 10;
+            if (skill is >= 1 and <= 30_000) score += 5;
+            if (hit is >= 200 and <= 10_000) score += 3;
+            if (hit == 0) score -= 2;
+            if (score > bestScore) { bestScore = score; best = (caster, target, skill, hit, reuse); }
+        }
+
+        // 1) NetPro: d slot, d caster, d target, c unk, d skill, d lvl, d hit, d rg, d reuse, ddd xyz …
+        try
+        {
+            if (body.Length >= 55)
+            {
+                var r = new PacketReader(body);
+                r.C();
+                r.D();
+                int caster = r.D(), target = r.D();
+                r.C();
+                int skill = r.D();
+                r.D();
+                int hit = r.D();
+                r.D();
+                int reuse = r.D();
+                Consider(caster, target, skill, hit, reuse);
+            }
+        }
+        catch (Exception) { }
+
+        // 2) L2J / Vanganth GF: d caster, d target, d skill, d lvl, d hit, d reuse, ddd xyz
         try
         {
             var r = new PacketReader(body);
             r.C();
-            r.D(); // slot
-            int caster = r.D(), target = r.D();
-            r.C(); // unk
-            int skill = r.D();
-            r.D(); // level
-            int hit = r.D();
-            r.D(); // reuse group
-            int reuse = r.D();
-            r.D(); r.D(); r.D(); // caster xyz
-            if (r.Left < 2) return null;
-            int n = r.H() & 0xFFFF;
-            if (n > 64 || r.Left < n * 2 + 2) return null;
-            for (int i = 0; i < n; i++) r.H();
-            r.H(); // unk2
-            // target xyz optional leftover
-            if (skill <= 0 || caster == 0) return null;
-            return (caster, target, skill, hit, reuse);
+            int caster = r.D(), target = r.D(), skill = r.D();
+            r.D();
+            int hit = r.D(), reuse = r.D();
+            Consider(caster, target, skill, hit, reuse);
         }
-        catch (Exception) { return null; }
+        catch (Exception) { }
+
+        // 3) Slot without the middle c: d slot, d caster, d target, d skill, d lvl, d hit, d reuse, ddd
+        try
+        {
+            if (body.Length >= 41)
+            {
+                var r = new PacketReader(body);
+                r.C();
+                r.D();
+                int caster = r.D(), target = r.D(), skill = r.D();
+                r.D();
+                int hit = r.D(), reuse = r.D();
+                Consider(caster, target, skill, hit, reuse);
+            }
+        }
+        catch (Exception) { }
+
+        return best;
     }
+
+    /// <summary>GF CharInfo 0x31 with paperdoll slot-count variants (21 NetPro / 26 HF / 18 older).
+    /// Returns null when no layout yields a sane race/sex/collision.</summary>
+    public static CharInfoSnap? TryParseCharInfo(byte[] body)
+    {
+        if (body.Length < 80 || body[0] != 0x31) return null;
+        CharInfoSnap? best = null;
+        int bestScore = int.MinValue;
+        foreach (int doll in new[] { 21, 26, 18 })
+        {
+            try
+            {
+                var r = new PacketReader(body);
+                r.C();
+                int x = r.D(), y = r.D(), z = r.D();
+                r.D(); // vehicle / heading-ish
+                int oid = r.D();
+                string name = r.S();
+                int race = r.D(), sex = r.D(), baseClass = r.D();
+                if (oid == 0 || name.Length is 0 or > 35) continue;
+                if (race is < 0 or > 5 || sex is < 0 or > 1) continue;
+                var paper = new int[doll];
+                for (int i = 0; i < doll; i++) paper[i] = r.D();
+                // skip augments: 2×H per slot (or sometimes 1×D) — try 2H
+                for (int i = 0; i < doll * 2 && r.Left >= 2; i++) r.H();
+                // talisman + cloak (may be absent on older)
+                if (r.Left >= 8) { r.D(); r.D(); }
+                if (r.Left < 8) continue;
+                int pvp = r.D(), karma = r.D();
+                // cast/atk + 8 move speeds
+                for (int i = 0; i < 10 && r.Left >= 4; i++) r.D();
+                if (r.Left < 16) continue;
+                float moveMult = r.F(), atkMult = r.F();
+                float colR = r.F(), colH = r.F();
+                if (colH is < 8f or > 90f || colR is < 2f or > 50f) continue;
+                if (r.Left < 12) continue;
+                int face = r.D(), hair = r.D(), color = r.D();
+                string title = r.Left >= 2 ? r.S() : "";
+                // Best-effort: class id often sits after cubics/abnormal — scan remaining dwords for a plausible class (0..136)
+                int cls = baseClass;
+                int score = 20 + (colH is >= 16 and <= 40 ? 5 : 0) + (paper.Count(v => v > 0) > 0 ? 3 : 0);
+                if (face is < 0 or > 20) score -= 3;
+                if (hair is < 0 or > 20) score -= 3;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = new CharInfoSnap(oid, name, title, race, sex, baseClass, cls, paper, colR, colH, face, hair, color, x, y, z, pvp, karma);
+                }
+            }
+            catch (Exception) { }
+        }
+        return best;
+    }
+
+    public readonly record struct CharInfoSnap(
+        int ObjectId, string Name, string Title, int Race, int Sex, int BaseClass, int Class,
+        int[] Paperdoll, float CollisionRadius, float CollisionHeight,
+        int Face, int HairStyle, int HairColor, int X, int Y, int Z, int PvpFlag, int Karma);
 
     /// <summary>NpcHtmlMessage 0x19: d npcOid, S html, optional trailing dwords (item/quest/response).</summary>
     public static (int NpcOid, string Html)? TryParseNpcHtml(byte[] body)

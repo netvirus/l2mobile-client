@@ -48,7 +48,8 @@ public partial class GameView
     private string _petEffectsShown = "";
     private TextureRect _classMark = null!, _premium = null!;
     private GridContainer _party = null!;
-    private HBoxContainer _effects = null!, _debuffs = null!;
+    private Control _effectsPanel = null!, _debuffsPanel = null!;
+    private GridContainer _effects = null!, _debuffs = null!;
     /// <summary>Effect icons with their end, blinking in the last 10 seconds.</summary>
     private readonly List<(TextureRect Icon, DateTime Until)> _effectIcons = new();
     private Minimap _minimap = null!;
@@ -130,14 +131,11 @@ public partial class GameView
         _sessionBox = new VBoxContainer { Position = new Vector2(274, 6), Visible = false };   // right of my status window, above the effects row
         _sessionBox.AddThemeConstantOverride("separation", 3);
         _hudRoot.AddChild(_sessionBox);
-        _effects = new HBoxContainer { Position = new Vector2(244, 94),   // level with the VP bar (status window y 6 + 87), just right of the window
- MouseFilter = Control.MouseFilterEnum.Ignore };
-        _effects.AddThemeConstantOverride("separation", 2);
-        _hudRoot.AddChild(_effects);
-        // the second row: debuffs (sleep, stun, root, curses...) with their seconds ticking
-        _debuffs = new HBoxContainer { Position = new Vector2(244, 120), MouseFilter = Control.MouseFilterEnum.Ignore };
-        _debuffs.AddThemeConstantOverride("separation", 2);
-        _hudRoot.AddChild(_debuffs);
+        // Buff / debuff trays: wrap every 12 icons, drag freely (saved like windows).
+        _effectsPanel = MakeEffectTray("Effects", new Vector2(244, 94), out _effects);
+        _hudRoot.AddChild(_effectsPanel);
+        _debuffsPanel = MakeEffectTray("Debuffs", new Vector2(244, 150), out _debuffs);
+        _hudRoot.AddChild(_debuffsPanel);
 
         // My summon / pet under my status window (shown while it is summoned); a tap targets it with a pulse.
         _petPanel = new Panel { Position = new Vector2(6, 122), Size = new Vector2(206, 62), MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false };
@@ -716,6 +714,62 @@ public partial class GameView
         frame.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         panel.AddChild(frame);
         _hudRoot.AddChild(panel);
+        return panel;
+    }
+
+    /// <summary>Draggable buff/debuff tray: 12 icons per row, position saved in GameSettings.Windows.</summary>
+    private Control MakeEffectTray(string key, Vector2 fallback, out GridContainer grid)
+    {
+        var panel = new Panel
+        {
+            Position = GameSettings.Windows.TryGetValue(key, out var saved) ? saved : fallback,
+            CustomMinimumSize = new Vector2(12 * 24 + 8, 28),
+            Size = new Vector2(12 * 24 + 8, 56),
+            MouseFilter = Control.MouseFilterEnum.Stop,
+        };
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
+        grid = new GridContainer { Columns = 12, Position = new Vector2(2, 2), MouseFilter = Control.MouseFilterEnum.Ignore };
+        grid.AddThemeConstantOverride("h_separation", 2);
+        grid.AddThemeConstantOverride("v_separation", 2);
+        panel.AddChild(grid);
+        bool dragging = false;
+        panel.GuiInput += e =>
+        {
+            if (e is InputEventScreenTouch t)
+            {
+                if (t.Pressed) { dragging = true; panel.AcceptEvent(); }
+                else if (dragging)
+                {
+                    dragging = false;
+                    GameSettings.Windows[key] = panel.Position;
+                    GameSettings.MarkDirty();
+                    panel.AcceptEvent();
+                }
+            }
+            else if (e is InputEventScreenDrag d && dragging)
+            {
+                var vp = panel.GetViewportRect().Size;
+                panel.Position = (panel.Position + d.Relative).Clamp(Vector2.Zero, (vp - panel.Size).Max(Vector2.Zero));
+                panel.AcceptEvent();
+            }
+            else if (e is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
+            {
+                if (mb.Pressed) { dragging = true; panel.AcceptEvent(); }
+                else if (dragging)
+                {
+                    dragging = false;
+                    GameSettings.Windows[key] = panel.Position;
+                    GameSettings.MarkDirty();
+                    panel.AcceptEvent();
+                }
+            }
+            else if (e is InputEventMouseMotion mm && dragging)
+            {
+                var vp = panel.GetViewportRect().Size;
+                panel.Position = (panel.Position + mm.Relative).Clamp(Vector2.Zero, (vp - panel.Size).Max(Vector2.Zero));
+                panel.AcceptEvent();
+            }
+        };
         return panel;
     }
 
@@ -1685,11 +1739,11 @@ public partial class GameView
             foreach (var c in _debuffs.GetChildren()) { _debuffs.RemoveChild(c); c.QueueFree(); }
             _effectIcons.Clear();
             AddClientEffects(now);
-            foreach (var e in _world.Effects.Where(e => e.Until > now).Take(40))
+            foreach (var e in _world.Effects.Where(e => e.Until > now).Take(48))
             {
                 bool debuff = IsDebuff(e.Skill);
                 var row = debuff ? _debuffs : _effects;
-                if (row.GetChildCount() >= 20) continue;
+                if (row.GetChildCount() >= 36) continue;
                 var info = SkillInfo(e.Skill, e.Level);
                 var t = new TextureRect { Texture = SkillIcon(e.Skill), CustomMinimumSize = new Vector2(22, 22), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = $"{info.Name}\n{info.Text}" };
                 double left = (e.Until - now).TotalSeconds;
@@ -1714,6 +1768,14 @@ public partial class GameView
                 }
                 row.AddChild(t);
             }
+            static void FitTray(Control panel, GridContainer grid)
+            {
+                int n = grid.GetChildCount();
+                int rows = Math.Max(1, (n + 11) / 12);
+                panel.Size = new Vector2(12 * 24 + 8, rows * 26 + 4);
+            }
+            FitTray(_effectsPanel, _effects);
+            FitTray(_debuffsPanel, _debuffs);
         }
         // the last 10 seconds of an effect: the icon blinks (as the client fades it in and out)
         double secs = Time.GetTicksMsec() / 1000.0;

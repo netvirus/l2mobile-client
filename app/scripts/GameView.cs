@@ -951,14 +951,19 @@ public partial class GameView : Node3D
     {
         if (_skillAnims is not null) return;
         _skillAnims = new();
-        string path = Assets.PathOf("icons/skillanims.tsv");
-        if (!System.IO.File.Exists(path)) return;
-        foreach (var l in System.IO.File.ReadLines(path))
+        void Load(string path)
         {
-            var p = l.Split('\t');
-            if (p.Length >= 4 && int.TryParse(p[0], out int sid))
-                _skillAnims[sid] = (int.Parse(p[1]), double.Parse(p[3], System.Globalization.CultureInfo.InvariantCulture), p.Length > 4 ? p[4] : "", p.Length > 5 && int.TryParse(p[5], out int k) ? k : 0);
+            if (!System.IO.File.Exists(path)) return;
+            foreach (var l in System.IO.File.ReadLines(path))
+            {
+                var p = l.Split('\t');
+                if (p.Length >= 4 && int.TryParse(p[0], out int sid))
+                    _skillAnims[sid] = (int.Parse(p[1]), double.Parse(p[3], System.Globalization.CultureInfo.InvariantCulture), p.Length > 4 ? p[4] : "", p.Length > 5 && int.TryParse(p[5], out int k) ? k : 0);
+            }
         }
+        Load(Assets.PathOf("icons/skillanims.tsv"));
+        if (_skillAnims.Count == 0) Load(Assets.Localized("icons/skillanims.tsv"));
+        World.DebugLog?.Invoke($"skillanims loaded={_skillAnims.Count}");
     }
 
     /// <summary>A harmful effect (the client's Skillgrp kind 3): shown on the debuff row.</summary>
@@ -1198,7 +1203,12 @@ public partial class GameView : Node3D
             else
             {
                 seconds = hitMs / 1000.0;
-                bool magic = _skillAnims.TryGetValue(skill, out var info) && info.Magic > 0;
+                _skillAnims.TryGetValue(skill, out var info);
+                string aniCode = info.Ani ?? "";
+                // Magic>0, or Skillgrp kind 1 (active magic) / 2 (buff): cast, not the weapon swing.
+                // Without the table (missing assets), long hit times still cast so buffs/heals do not look like bow shots.
+                bool magic = info.Magic > 0 || info.Kind is 1 or 2
+                    || (aniCode.Length == 0 && hitMs >= 900 && FxPlayer.SkillEffects(skill).Count > 0);
                 int npcTemplate;
                 lock (_world.Sync) npcTemplate = _world.Objects.TryGetValue(actor, out var ao) && ao.Kind == ObjectKind.Npc ? ao.Template - 1000000 : 0;
                 if (npcTemplate > 0)
@@ -1213,12 +1223,13 @@ public partial class GameView : Node3D
                     // the client's cast: a loop for the cast time, then the release of the skill's animation code
                     // (Skillgrp ani_char: A no target / party buffs, E thrown missiles, others aimed at the target)
                     string loop = seconds < 1.2 ? "castshort" : seconds < 2.5 ? "castmid" : "castlong";
-                    string release = info.Ani.StartsWith("A") ? "magicnotarget" : info.Ani.StartsWith("E") ? "magicthrow" : "magicshot";
+                    string release = aniCode.StartsWith("A", StringComparison.OrdinalIgnoreCase) ? "magicnotarget"
+                        : aniCode.StartsWith("E", StringComparison.OrdinalIgnoreCase) ? "magicthrow" : "magicshot";
                     if (actor == me) _meAnimator?.PlayCast(loop, seconds, release);
                     else if (_nodes.TryGetValue(actor, out var cnode)) cnode.PlayCast(loop, seconds, release);
                     continue;
                 }
-                prefix = "spatk@" + (info.Ani ?? "");   // the animator turns the skill's letter into the weapon's clip
+                prefix = "spatk@" + aniCode;   // the animator turns the skill's letter into the weapon's clip
             }
             if (actor == me) _meAnimator?.PlayOnce(prefix, seconds);
             else if (_nodes.TryGetValue(actor, out var node)) node.PlayAction(prefix, seconds);
@@ -1578,13 +1589,14 @@ public partial class Creature : Node3D
     private double _questAt;
     private bool _questOn;
     public int ObjectId { get; }
-    public float BodyHeight { get; }
+    public float BodyHeight { get; private set; }
 
     public Creature(WorldObject o)
     {
         ObjectId = o.ObjectId;
         float radius = Math.Clamp((float)o.CollisionRadius * GameView.S, 0.3f, 6f);
-        BodyHeight = Math.Clamp((float)o.CollisionHeight * 2f * GameView.S, 0.6f, 14f);
+        double colH = o.Kind == ObjectKind.Player && o.CollisionHeight < 16 ? 23 : o.CollisionHeight;
+        BodyHeight = Math.Clamp((float)colH * 2f * GameView.S, 0.6f, 14f);
         var color = o.Kind switch
         {
             ObjectKind.Player => new Color(0.3f, 0.55f, 1f),
@@ -1822,6 +1834,20 @@ public partial class Creature : Node3D
         if (look is not null) look.Target = () => LookTarget?.Invoke();
         _body.Visible = false;
         if (_dead) RotationDegrees = new Vector3(0, RotationDegrees.Y, 0);
+        // Place the nameplate above the real mesh top (collision height alone was wrong after bad float decode).
+        float top = 0;
+        foreach (var mi in NpcModels.FindAll<MeshInstance3D>(_model))
+        {
+            var aabb = mi.GetAabb();
+            float y = mi.Position.Y + aabb.Position.Y + aabb.Size.Y;
+            if (y > top) top = y;
+        }
+        if (top > 0.5f)
+        {
+            BodyHeight = Math.Max(BodyHeight, top);
+            _label.Position = Vector3.Up * (BodyHeight + 0.35f);
+            if (_title is not null) _title.Position = _label.Position;
+        }
     }
 
     public static Node3D MakeBody(Color color, float radius, float height)
@@ -1990,6 +2016,21 @@ public partial class Creature : Node3D
                 _deathBeam?.QueueFree();
                 _deathBeam = null;
                 if (_dead) AddChild(_deathBeam = LootGlow.Build(LootGlow.White));
+            }
+        }
+        if (o.Kind == ObjectKind.Player && o.Race is >= 0 and <= 5)
+        {
+            // CharInfo float-bug used to feed a wrong race/class once; reload the body when identity changes.
+            string wantFile = NpcModels.PcFile(o.Race, o.Sex, o.Template);
+            string wantBody = System.IO.Path.GetFileNameWithoutExtension(wantFile);
+            if (wantBody.Length > 0 && wantBody != _bodyName)
+            {
+                _model?.QueueFree();
+                _model = null;
+                _animator = null;
+                _dressed = "";
+                _bodyName = wantBody;
+                NpcModels.GetFile(wantFile, AttachModel);
             }
         }
         if (_model is not null && _bodyName.Length > 0)

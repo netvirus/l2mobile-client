@@ -186,9 +186,10 @@ public sealed class ModelAnimator
         {
             string ani = prefix[6..];
             prefix = "spatk01";
-            if (ani.Length == 1 && ani[0] is >= 'A' and <= 'Z')
+            char letter = ani.Length >= 1 ? char.ToUpperInvariant(ani[0]) : '\0';
+            if (letter is >= 'A' and <= 'Z')
             {
-                int n = ani[0] - 'A' + 1;
+                int n = letter - 'A' + 1;
                 foreach (var c in new[] { $"spatk{n:00}", $"spatk{n:000}" })
                     if (HasStanceClip(c)) { prefix = c; break; }
             }

@@ -26,7 +26,7 @@ public sealed class Packet
     public object? Get(string alias) => Fields.TryGetValue(alias, out var v) ? v : null;
     public long Long(string alias, long fallback = 0) => Fields.TryGetValue(alias, out var v) && Protocol.AsLong(v) is long l ? l : fallback;
     public string Str(string alias) => Fields.TryGetValue(alias, out var v) && v is string s ? s : "";
-    public double Dbl(string alias) => Fields.TryGetValue(alias, out var v) ? v switch { double d => d, _ => Protocol.AsLong(v) ?? 0 } : 0;
+    public double Dbl(string alias) => Fields.TryGetValue(alias, out var v) ? v switch { double d => d, float f => f, _ => Protocol.AsLong(v) ?? 0 } : 0;
 
     public List<Dictionary<string, object>> List(string loopId) =>
         Fields.TryGetValue("list:" + loopId, out var v) && v is List<Dictionary<string, object>> l ? l : new();
@@ -267,7 +267,9 @@ public sealed class Protocol
                     'H' => BinaryPrimitives.ReadUInt16LittleEndian(r.Take(2)),
                     'd' => BinaryPrimitives.ReadInt32LittleEndian(r.Take(4)),
                     'q' => BinaryPrimitives.ReadInt64LittleEndian(r.Take(8)),
-                    'f' => BinaryPrimitives.ReadDoubleLittleEndian(r.Take(8)),
+                    // L2 wire `f` is IEEE float32 (L2J writeF → putFloat). Double (8) misaligned CharInfo/NpcInfo
+                    // after move-mult (wrong collision → name under the head, hair/abnormal/class garbage).
+                    'f' => BinaryPrimitives.ReadSingleLittleEndian(r.Take(4)),
                     _ => throw new InvalidDataException($"unknown field type {node.Type}"),
                 };
                 if (node.Id is not null) scopes[^1][node.Id] = value;

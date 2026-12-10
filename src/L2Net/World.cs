@@ -1006,6 +1006,8 @@ public sealed class World
                         o.Paperdoll = doll.Select(v => (int)(Protocol.AsLong(v) ?? 0)).ToArray();
                     o.CollisionRadius = Math.Max(4, p.Dbl("Collision radius"));
                     o.CollisionHeight = Math.Max(8, p.Dbl("Collision height"));
+                    // Bad float decode used to yield tiny heights → nameplate under the model.
+                    if (o.CollisionHeight < 16) o.CollisionHeight = 23;
                     { double mult = Math.Max(0.1, p.Dbl("Move mult")); o.SetSpeeds(I(f, "Run speed") * mult, I(f, "Walk speed") * mult, !f.ContainsKey("Running") || I(f, "Running") != 0); }
                     // a seller sits in his store
                     o.StoreType = I(f, "Private store");
