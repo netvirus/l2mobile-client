@@ -2,7 +2,7 @@ using System;
 using Godot;
 
 /// <summary>
-/// The client's loading screen (L2Font-ru.loading02-ru, "Идет подгрузка текстур...") over the world while the
+/// The client's loading screen (L2Font-ru.loading02-ru, "Loading textures...") over the world while the
 /// terrain and the objects around are loading: at entering the world and after every teleport.
 /// </summary>
 public partial class GameView
@@ -27,7 +27,7 @@ public partial class GameView
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered,
             };
             root.AddChild(image);
-            var text = L2Ui.Label(Lang.T("Идет подгрузка текстур..."), 16, L2Ui.Text, true);
+            var text = L2Ui.Label(Lang.T("Loading textures..."), 16, L2Ui.Text, true);
             text.AnchorLeft = 0; text.AnchorRight = 1; text.AnchorTop = 1; text.AnchorBottom = 1;
             text.OffsetTop = -64; text.OffsetBottom = -40;
             text.HorizontalAlignment = HorizontalAlignment.Center;

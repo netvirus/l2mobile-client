@@ -23,6 +23,7 @@ using Godot;
 /// Without the server the game starts with the files it has when a sync was ever complete.
 /// URL: L2_ASSET_URL, else user://settings.cfg [assets] url, else project setting l2/assets_url; empty = off.
 /// Off on the PC unless L2_ASSET_URL is set (then L2_ASSETS names the folder to fill).
+/// UI strings use English keys; runtime language is Español or Русский.
 /// </summary>
 public partial class AssetSync : CanvasLayer
 {
@@ -37,7 +38,7 @@ public partial class AssetSync : CanvasLayer
     private readonly CancellationTokenSource _stop = new();
 
     // shown by _Process, written by the sync thread
-    private volatile string _stage = "Проверка игровых файлов...";
+    private volatile string _stage = "Checking game files...";
     private volatile string? _error;
     private volatile bool _finished, _canPlayOffline;
     private long _done, _total = 1, _filesDone, _filesTotal;
@@ -87,8 +88,8 @@ public partial class AssetSync : CanvasLayer
         _buttons = new HBoxContainer { AnchorLeft = 0.2f, AnchorRight = 0.8f, AnchorTop = 0.5f, AnchorBottom = 0.5f, OffsetTop = 70, OffsetBottom = 130, Alignment = BoxContainer.AlignmentMode.Center, Visible = false };
         _buttons.AddThemeConstantOverride("separation", 30);
         root.AddChild(_buttons);
-        AddButton("Повторить", Restart);
-        AddButton("Играть без обновления", () => Finish(), offline: true);
+        AddButton("Retry", Restart);
+        AddButton("Play without update", () => Finish(), offline: true);
         Restart();
     }
 
@@ -134,8 +135,8 @@ public partial class AssetSync : CanvasLayer
         {
             double seconds = Math.Max(0.5, _clock.Elapsed.TotalSeconds);
             double speed = done / seconds;
-            text += $"\n{done / 1048576.0:N0} из {total / 1048576.0:N0} МБ, файлов {Interlocked.Read(ref _filesDone):N0} из {_filesTotal:N0}";
-            if (_clock.IsRunning && speed > 1) text += $"\n{speed / 1048576:N1} МБ/с, осталось ~{TimeSpan.FromSeconds((total - done) / speed):hh\\:mm\\:ss}";
+            text += $"\n{done / 1048576.0:N0} of {total / 1048576.0:N0} MB, files {Interlocked.Read(ref _filesDone):N0} of {_filesTotal:N0}";
+            if (_clock.IsRunning && speed > 1) text += $"\n{speed / 1048576:N1} MB/s, ~{TimeSpan.FromSeconds((total - done) / speed):hh\\:mm\\:ss} left";
         }
         _label.Text = text;
         if (_finished) Finish();
@@ -158,7 +159,7 @@ public partial class AssetSync : CanvasLayer
             // files may come gzip-encoded (the server keeps compressible ones as <path>.gz): unpacked here, so size and
             // SHA-1 are checked on the real file; manifest.gz is served without Content-Encoding and stays packed
             // 1. the server's list
-            _stage = "Проверка обновлений игровых файлов...";
+            _stage = "Checking for game file updates...";
             byte[] packed;
             try
             {
@@ -170,7 +171,7 @@ public partial class AssetSync : CanvasLayer
             {
                 GD.PrintErr("Asset sync: no manifest: " + e.Message);
                 if (_canPlayOffline && File.Exists(okPath)) { _finished = true; return; }   // no network: play with what is there
-                throw new IOException("Нет связи с сервером файлов игры (" + e.Message + ").\nПроверьте интернет и повторите.");
+                throw new IOException("Cannot reach the game file server (" + e.Message + ").\nCheck your connection and try again.");
             }
             string manifestHash = Convert.ToHexString(SHA1.HashData(packed));
             string text;
@@ -178,7 +179,7 @@ public partial class AssetSync : CanvasLayer
             using (var reader = new StreamReader(gz, Encoding.UTF8)) text = reader.ReadToEnd();
             var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             var head = lines[0].Trim().Split(' ');
-            if (head[0] != "L2AM1") throw new IOException("Неизвестный формат списка файлов на сервере: " + head[0]);
+            if (head[0] != "L2AM1") throw new IOException("Unknown file list format on the server: " + head[0]);
             string setVersion = head.Length > 1 ? head[1] : "?";
             var entries = new List<Entry>(lines.Length);
             for (int i = 1; i < lines.Length; i++)
@@ -195,7 +196,7 @@ public partial class AssetSync : CanvasLayer
             var index = ReadIndex();
             var need = new List<Entry>();
             var hashQueue = new List<Entry>();
-            _stage = $"Проверка игровых файлов ({setVersion})...";
+            _stage = $"Checking game files ({setVersion})...";
             Interlocked.Exchange(ref _total, entries.Count);
             Interlocked.Exchange(ref _done, 0);
             foreach (var e in entries)
@@ -213,7 +214,7 @@ public partial class AssetSync : CanvasLayer
             var fresh = new ConcurrentDictionary<string, Known>();
             if (hashQueue.Count > 0)
             {
-                _stage = "Проверка содержимого файлов...";
+                _stage = "Verifying file contents...";
                 Interlocked.Exchange(ref _total, Math.Max(1, hashQueue.Sum(e => e.Size)));
                 Interlocked.Exchange(ref _done, 0);
                 var bad = new ConcurrentBag<Entry>();
@@ -234,7 +235,9 @@ public partial class AssetSync : CanvasLayer
             {
                 long bytes = need.Sum(e => e.Size);
                 CheckSpace(bytes);
-                _stage = sameSet || index.Count > 0 || fresh.Count > 0 ? $"Обновление игровых файлов ({setVersion})..." : $"Первый запуск: загрузка игровых файлов ({setVersion})...";
+                _stage = sameSet || index.Count > 0 || fresh.Count > 0
+                    ? $"Updating game files ({setVersion})..."
+                    : $"First launch: downloading game files ({setVersion})...";
                 Interlocked.Exchange(ref _total, Math.Max(1, bytes));
                 Interlocked.Exchange(ref _done, 0);
                 _filesTotal = need.Count;
@@ -261,13 +264,13 @@ public partial class AssetSync : CanvasLayer
                 Task.WaitAll(tasks);
                 _clock.Stop();
                 if (!failed.IsEmpty)
-                    throw new IOException($"Не удалось загрузить {failed.Count:N0} файл(ов), например {failed.First()}.\nПроверьте интернет и повторите: загруженное сохраняется.");
+                    throw new IOException($"Failed to download {failed.Count:N0} file(s), e.g. {failed.First()}.\nCheck your connection and retry: already downloaded files are kept.");
             }
 
             // 5. the set is complete: drop the files it no longer has, write a clean index and the mark
             if (!sameSet || need.Count > 0)
             {
-                _stage = "Завершение...";
+                _stage = "Finishing...";
                 var listed = new HashSet<string>(entries.Select(e => e.Path), StringComparer.Ordinal);
                 foreach (string file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
                 {
@@ -294,7 +297,7 @@ public partial class AssetSync : CanvasLayer
         {
             if (e is AggregateException { InnerException: { } inner }) e = inner;
             GD.PrintErr("Asset sync failed: " + e);
-            _error = e is IOException ? e.Message : "Ошибка обновления игровых файлов:\n" + e.Message;
+            _error = e is IOException ? e.Message : "Game file update error:\n" + e.Message;
         }
     }
 
@@ -362,6 +365,6 @@ public partial class AssetSync : CanvasLayer
         try { free = new DriveInfo(_root).AvailableFreeSpace; }
         catch (Exception) { return; }   // no free space info: try anyway
         if (free > 0 && free < bytes + (300L << 20))
-            throw new IOException($"Мало места: нужно {bytes / 1048576:N0} МБ, свободно {free / 1048576:N0} МБ.\nОсвободите место и повторите.");
+            throw new IOException($"Not enough space: need {bytes / 1048576:N0} MB, free {free / 1048576:N0} MB.\nFree up space and try again.");
     }
 }

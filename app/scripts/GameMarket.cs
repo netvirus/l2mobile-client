@@ -46,30 +46,30 @@ public partial class GameView
                 _workshopRows.AddRange(_world.Market.WorkshopRows);
             }
         }
-        if (workshop) ShowMarketWindow("Мастерская", new Vector2(540, 470), FillWorkshop);
+        if (workshop) ShowMarketWindow("Workshop", new Vector2(540, 470), FillWorkshop);
         if (open || _tradeWasOpen)
         {
             if (!open)
             {
                 // done or cancelled: the client closes the window with a message
-                if (_windows.TryGetValue("Обмен", out var tw)) tw.Visible = false;
-                ShowNotice(Lang.T(result > 0 ? "Обмен завершён." : "Обмен отменён."));
+                if (_windows.TryGetValue("Trade", out var tw)) tw.Visible = false;
+                ShowNotice(Lang.T(result > 0 ? "The trade is done." : "The trade is cancelled."));
             }
-            else ShowMarketWindow("Обмен", new Vector2(282, 520), FillTrade);
+            else ShowMarketWindow("Trade", new Vector2(282, 520), FillTrade);
             _tradeWasOpen = open;
         }
         if (manage != 0 && manage != _manageShown)
         {
             _manageShown = manage;
             _storeRows.Clear();
-            ShowMarketWindow("Личный магазин", new Vector2(540, 470), FillStoreSetup);
+            ShowMarketWindow("Private store", new Vector2(540, 470), FillStoreSetup);
         }
-        else if (manage != 0 && _windows.TryGetValue("Личный магазин", out var sw) && sw.Visible) Fill2("Личный магазин", sw, FillStoreSetup);
+        else if (manage != 0 && _windows.TryGetValue("Private store", out var sw) && sw.Visible) Fill2("Private store", sw, FillStoreSetup);
         if (view != 0)
         {
             if (view != _viewShown) _cart.Clear();
             _viewShown = view;
-            ShowMarketWindow("Магазин", new Vector2(480, 440), FillStoreView);
+            ShowMarketWindow("Store", new Vector2(480, 440), FillStoreView);
         }
     }
 
@@ -86,8 +86,8 @@ public partial class GameView
             mk.TradeTheirs.Add(new MarketItem(2, 1458, 50, 0, 0, 0, 0));
             mk.MineOk = pressed;
         }
-        ShowMarketWindow("Обмен", new Vector2(282, 520), FillTrade);
-        if (!pressed) AskCountPad("Монета удачи: сколько шт. переместить?", 3000, 4037, _ => { });
+        ShowMarketWindow("Trade", new Vector2(282, 520), FillTrade);
+        if (!pressed) AskCountPad("Lucky coin: how many to move?", 3000, 4037, _ => { });
     }
 
     private void ShowMarketWindow(string name, Vector2 size, Action<L2Window> fill)
@@ -138,7 +138,7 @@ public partial class GameView
         _hudLayer.AddChild(w);
         var count = new SpinBox { MinValue = 1, MaxValue = Math.Max(1, max), Value = max == 1 ? 1 : Math.Min(max, 1), CustomMinimumSize = new Vector2(160, 26), AllowGreater = false };
         var row = new HBoxContainer();
-        row.AddChild(L2Ui.Label("Количество", L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(90, 0)));
+        row.AddChild(L2Ui.Label(Lang.T("Quantity"), L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(90, 0)));
         row.AddChild(count);
         w.Body.AddChild(row);
         SpinBox? priceBox = null;
@@ -146,21 +146,21 @@ public partial class GameView
         {
             priceBox = new SpinBox { MinValue = 0, MaxValue = 1e12, Value = Math.Max(0, price), Step = 1, CustomMinimumSize = new Vector2(160, 26) };
             var pr = new HBoxContainer();
-            pr.AddChild(L2Ui.Label("Цена", L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(90, 0)));
+            pr.AddChild(L2Ui.Label(Lang.T("Price"), L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(90, 0)));
             pr.AddChild(priceBox);
             w.Body.AddChild(pr);
         }
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         w.Body.AddChild(buttons);
-        buttons.AddChild(L2Ui.Button("ОК", () => { done((long)count.Value, (long)(priceBox?.Value ?? price)); w.QueueFree(); }, 90));
-        buttons.AddChild(L2Ui.Button("Отмена", () => w.QueueFree(), 90));
+        buttons.AddChild(L2Ui.Button("OK", () => { done((long)count.Value, (long)(priceBox?.Value ?? price)); w.QueueFree(); }, 90));
+        buttons.AddChild(L2Ui.Button(Lang.T("Cancel"), () => w.QueueFree(), 90));
     }
 
     // ------------------------------------------------------------------ trade
     /// <summary>
-    /// The trade window as the GoD client has it (top to bottom): what I can offer (6 x 3 cells, scrolled), the row "На обмен"
+    /// The trade window as the GoD client has it (top to bottom): what I can offer (6 x 3 cells, scrolled), the row "To trade"
     /// (a drop-down of my offer) with adena and the weight gauge, my offer (6 x 3), the partner's name and his offer (6 x 3),
-    /// the buttons Принять / Отменить. A tap on my item moves it (a stack asks the count on the number pad). After my Принять
+    /// the buttons Accept / Cancel. A tap on my item moves it (a stack asks the count on the number pad). After my Accept
     /// the window is locked (dimmed, cells not tapped) until the partner presses his; both pressed - the server closes it.
     /// </summary>
     private void FillTrade(L2Window w)
@@ -191,7 +191,7 @@ public partial class GameView
                 {
                     var it = items[i];
                     string corner = it.Count > 1 ? Short(it.Count) : it.Enchant > 0 ? $"+{it.Enchant}" : "";
-                    string tip = (it.Enchant > 0 ? $"+{it.Enchant} " : "") + Names.Item(it.Item) + (it.Count > 1 ? $"\n{Lang.T("Количество")}: {it.Count:N0}" : "");
+                    string tip = (it.Enchant > 0 ? $"+{it.Enchant} " : "") + Names.Item(it.Item) + (it.Count > 1 ? $"\n{Lang.T("Quantity")}: {it.Count:N0}" : "");
                     grid.AddChild(L2Ui.Slot(ItemIcon(it.Item), corner, press(it), cell, tip));
                 }
                 else grid.AddChild(L2Ui.Slot(null, "", null, cell));
@@ -202,13 +202,13 @@ public partial class GameView
         FillCells(mine, m.Tradable, it => () =>
         {
             if (it.Count <= 1) Safe(() => _client!.TradeAdd(it.ObjectId, 1));
-            else AskCountPad($"{Names.Item(it.Item)}: {Lang.T("сколько шт. переместить?")}", it.Count, it.Item, c => Safe(() => _client!.TradeAdd(it.ObjectId, c)));
+            else AskCountPad($"{Names.Item(it.Item)}: {Lang.T("how many to move?")}", it.Count, it.Item, c => Safe(() => _client!.TradeAdd(it.ObjectId, c)));
         });
-        // the row "На обмен": the drop-down of my offer, adena, weight
+        // the row "To trade": the drop-down of my offer, adena, weight
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 4);
         w.Body.AddChild(row);
-        string head = m.TradeMine.Count == 0 ? Lang.T("На обмен") : $"{Names.Item(m.TradeMine[^1].Item)} ({m.TradeMine[^1].Count:N0})";
+        string head = m.TradeMine.Count == 0 ? Lang.T("To trade") : $"{Names.Item(m.TradeMine[^1].Item)} ({m.TradeMine[^1].Count:N0})";
         var drop = new MenuButton { Text = head, CustomMinimumSize = new Vector2(columns * (cell + 1) - 70, 22), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         var popup = drop.GetPopup();
         foreach (var it in m.TradeMine) popup.AddItem($"{(it.Enchant > 0 ? $"+{it.Enchant} " : "")}{Names.Item(it.Item)} ({it.Count:N0})");
@@ -228,24 +228,24 @@ public partial class GameView
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         buttons.AddThemeConstantOverride("separation", 6);
         w.Body.AddChild(buttons);
-        var accept = L2Ui.Button("Принять", () => Safe(() => _client!.TradeConfirm(true)), 100);
+        var accept = L2Ui.Button(Lang.T("Accept"), () => Safe(() => _client!.TradeConfirm(true)), 100);
         accept.Disabled = locked;
         buttons.AddChild(accept);
-        buttons.AddChild(L2Ui.Button("Отменить", () => Safe(() => _client!.TradeConfirm(false)), 100));
+        buttons.AddChild(L2Ui.Button(Lang.T("Cancel"), () => Safe(() => _client!.TradeConfirm(false)), 100));
         if (locked)
         {
-            // my Принять is pressed: everything above the buttons is dimmed and taps do not reach it
+            // my Accept is pressed: everything above the buttons is dimmed and taps do not reach it
             w.AddChild(new ColorRect { Name = "TradeLock", Color = new Color(0, 0, 0, 0.45f), MouseFilter = Control.MouseFilterEnum.Stop, Position = new Vector2(10, 30), Size = new Vector2(w.Size.X - 20, w.Size.Y - 30 - 44) });
         }
     }
 
-    /// <summary>The client's count question with a number pad: the item's line, the typed number, Подтвердить / Отмена and the pad
+    /// <summary>The client's count question with a number pad: the item's line, the typed number, Confirm / Cancel and the pad
     /// (1-9, 0, All = the whole stack, B/S = backspace, C = clear).</summary>
     private void AskCountPad(string prompt, long max, int itemId, Action<long> done)
     {
         double now = Time.GetTicksMsec() / 1000.0;
         if (_storeAsk is not null && IsInstanceValid(_storeAsk) || now - _storeAskClosed < 0.6) return;
-        var w = new L2Window(Lang.T("Количество"), new Vector2(430, 190)) { Position = new Vector2(CanvasW / 2 - 215, 200) };
+        var w = new L2Window(Lang.T("Quantity"), new Vector2(430, 190)) { Position = new Vector2(CanvasW / 2 - 215, 200) };
         _storeAsk = w;
         _hudLayer.AddChild(w);
         void Close()
@@ -277,13 +277,13 @@ public partial class GameView
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         buttons.AddThemeConstantOverride("separation", 6);
         left.AddChild(buttons);
-        buttons.AddChild(L2Ui.Button("Подтвердить", () =>
+        buttons.AddChild(L2Ui.Button(Lang.T("Confirm"), () =>
         {
-            if (!long.TryParse(edit.Text, out long c) || c < 1 || c > max) { ShowNotice(Lang.T("Укажите количество.")); return; }
+            if (!long.TryParse(edit.Text, out long c) || c < 1 || c > max) { ShowNotice(Lang.T("Enter the count.")); return; }
             Close();
             Callable.From(() => done(c)).CallDeferred();
         }, 100));
-        buttons.AddChild(L2Ui.Button("Отмена", Close, 80));
+        buttons.AddChild(L2Ui.Button(Lang.T("Cancel"), Close, 80));
         // the pad
         var pad = new GridContainer { Columns = 4 };
         pad.AddThemeConstantOverride("h_separation", 2);
@@ -316,15 +316,15 @@ public partial class GameView
     {
         var m = _world.Market;
         bool buy = m.ManageMode == 3;
-        string kind = m.ManageMode switch { 1 => "Продажа", 2 => "Пакетная продажа", _ => "Покупка" };
-        w.Title = Lang.T("Личная торговая лавка") + " (" + Lang.T(kind) + ")";
+        string kind = m.ManageMode switch { 1 => "Sell", 2 => "Package sale", _ => "Buy" };
+        w.Title = Lang.T("Personal store") + " (" + Lang.T(kind) + ")";
         // what the server already has in the store, then what is being added
         if (_storeRows.Count == 0 && m.Listed.Count > 0) _storeRows.AddRange(m.Listed.Select(l => (l, l.Count, l.Price)));
         // the cells the server allows (ExStorageMaxCount, grows with the trade skill)
         int limit = buy ? _world.StoreBuySlots : _world.StoreSellSlots;
         if (limit <= 0) limit = _world.Me.Race == 4 ? 5 : 4;
         // the store's message as it will stand over my head
-        w.Body.AddChild(L2Ui.Label(Lang.T("Сообщение") + ": " + (_storeTitle.Length > 0 ? _storeTitle : "—"), L2Ui.Small, new Color(1f, 0.55f, 1f)));
+        w.Body.AddChild(L2Ui.Label(Lang.T("Message") + ": " + (_storeTitle.Length > 0 ? _storeTitle : "—"), L2Ui.Small, new Color(1f, 0.55f, 1f)));
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 6);
         w.Body.AddChild(row);
@@ -346,9 +346,9 @@ public partial class GameView
             scroll.AddChild(grid);
             return col;
         }
-        row.AddChild(Column(Lang.T(buy ? "Предметы" : "Снаряжение"), "", out var mine));
+        row.AddChild(Column(Lang.T(buy ? "Items" : "Equipment"), "", out var mine));
         row.AddChild(new TextureRect { Texture = Assets.LoadTrimmed("sys/L2UI_CT1/SkillWnd_DF_ResearchRoot_RightArrow.png"), CustomMinimumSize = new Vector2(16, 0), StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter });
-        row.AddChild(Column(Lang.T(buy ? "Покупка" : "Продажа"), $"({_storeRows.Count}/{limit})", out var store));
+        row.AddChild(Column(Lang.T(buy ? "Buy" : "Sell"), $"({_storeRows.Count}/{limit})", out var store));
         foreach (var it in m.Candidates)
         {
             var item = it;
@@ -356,14 +356,14 @@ public partial class GameView
             string corner = it.Count > 1 ? Short(it.Count) : it.Enchant > 0 ? $"+{it.Enchant}" : "";
             mine.AddChild(L2Ui.Slot(ItemIcon(it.Item), corner, () =>
             {
-                if (_storeRows.Count >= limit) { ShowNotice(Lang.T("Лавка заполнена.")); return; }
+                if (_storeRows.Count >= limit) { ShowNotice(Lang.T("The store is full.")); return; }
                 AskStoreItem(Names.Item(item.Item), buy ? 999999 : item.Count, (c, p) =>
                 {
                     _storeRows.RemoveAll(r => r.Item.ObjectId == item.ObjectId);
                     _storeRows.Add((item, c, p));
-                    Fill2("Личный магазин", w, FillStoreSetup);
+                    Fill2("Private store", w, FillStoreSetup);
                 });
-            }, 36, Names.Item(it.Item) + (it.Market > 0 ? $"\n{Lang.T("Цена в магазине")}: {it.Market:N0}" : "")));
+            }, 36, Names.Item(it.Item) + (it.Market > 0 ? $"\n{Lang.T("Shop price")}: {it.Market:N0}" : "")));
         }
         for (int i = 0; i < 48; i++)
         {
@@ -374,8 +374,8 @@ public partial class GameView
                 store.AddChild(L2Ui.Slot(ItemIcon(it.Item), c > 1 ? Short(c) : "", () =>
                 {
                     _storeRows.RemoveAll(r => r.Item.ObjectId == item.ObjectId);
-                    Fill2("Личный магазин", w, FillStoreSetup);
-                }, 36, $"{Names.Item(it.Item)}\n{Lang.T("Количество")}: {c:N0}\n{Lang.T("Цена")}: {p:N0}"));
+                    Fill2("Private store", w, FillStoreSetup);
+                }, 36, $"{Names.Item(it.Item)}\n{Lang.T("Quantity")}: {c:N0}\n{Lang.T("Price")}: {p:N0}"));
             }
             else store.AddChild(L2Ui.Slot(null, "", null, 36));
         }
@@ -397,29 +397,29 @@ public partial class GameView
             r.AddChild(v);
             return r;
         }
-        left.AddChild(Field(Lang.T("аден"), $"{m.Adena:N0}"));
+        left.AddChild(Field(Lang.T("adena"), $"{m.Adena:N0}"));
         var weight = L2Ui.Gauge("exp", 140, 12);
         long wv = Info("Weight"), wm = Math.Max(1, Info("Max weight"));
         L2Ui.SetGauge(weight, wv, wm, $"{wv * 100.0 / wm:0.##}%");
-        left.AddChild(Field(Lang.T("Вес"), "", weight));
+        left.AddChild(Field(Lang.T("Weight"), "", weight));
         info.AddChild(new Control { CustomMinimumSize = new Vector2(16, 0) });
         var right = new VBoxContainer { CustomMinimumSize = new Vector2(6 * 37 + 20, 0) };
         info.AddChild(right);
         long total = _storeRows.Sum(r => r.Count * r.Price);
-        right.AddChild(Field(Lang.T("Цена"), $"{total:N0}"));
+        right.AddChild(Field(Lang.T("Price"), $"{total:N0}"));
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         buttons.AddThemeConstantOverride("separation", 6);
         w.Body.AddChild(buttons);
         int mode = m.ManageMode;
-        buttons.AddChild(L2Ui.Button("Редактирование сообщения", () =>
+        buttons.AddChild(L2Ui.Button(Lang.T("Edit message"), () =>
         {
-            var tw = new L2Window(Lang.T("Сообщение лавки"), new Vector2(320, 130)) { Position = new Vector2(CanvasW / 2 - 160, 160) };
+            var tw = new L2Window(Lang.T("Store message"), new Vector2(320, 130)) { Position = new Vector2(CanvasW / 2 - 160, 160) };
             _hudLayer.AddChild(tw);
-            var title = new LineEdit { Text = _storeTitle, PlaceholderText = Lang.T("Надпись над магазином"), CustomMinimumSize = new Vector2(280, 26), MaxLength = 29 };
+            var title = new LineEdit { Text = _storeTitle, PlaceholderText = Lang.T("Store title"), CustomMinimumSize = new Vector2(280, 26), MaxLength = 29 };
             tw.Body.AddChild(title);
-            tw.Body.AddChild(L2Ui.Button("ОК", () => { _storeTitle = title.Text; tw.QueueFree(); Fill2("Личный магазин", w, FillStoreSetup); }, 90));
+            tw.Body.AddChild(L2Ui.Button("OK", () => { _storeTitle = title.Text; tw.QueueFree(); Fill2("Private store", w, FillStoreSetup); }, 90));
         }, 170));
-        buttons.AddChild(L2Ui.Button(buy ? "Прекращение покупок" : "Прекращение продаж", () =>
+        buttons.AddChild(L2Ui.Button(buy ? "Stop buying" : "Stop selling", () =>
         {
             Safe(() => { if (mode == 3) _client!.StoreBuyQuit(); else _client!.StoreSellQuit(); });
             lock (_world.Sync) _world.Market.ManageMode = 0;
@@ -427,10 +427,10 @@ public partial class GameView
             _storeRows.Clear();
             w.Visible = false;
         }, 150));
-        buttons.AddChild(L2Ui.Button(buy ? "Начало покупок" : "Начало продаж", () =>
+        buttons.AddChild(L2Ui.Button(buy ? "Start buying" : "Start selling", () =>
         {
             var rows = _storeRows.ToList();
-            if (rows.Count == 0) { ShowNotice(Lang.T("Добавьте предметы.")); return; }
+            if (rows.Count == 0) { ShowNotice(Lang.T("Add items.")); return; }
             string t = _storeTitle;
             Safe(() =>
             {
@@ -484,21 +484,21 @@ public partial class GameView
             return edit;
         }
         LineEdit? count = null;
-        var all = L2Ui.Button("Все", () => { if (count is not null) count.Text = max.ToString(); }, 50);
-        count = Field(Lang.T("Количество"), max > 1 ? all : null);
+        var all = L2Ui.Button(Lang.T("All"), () => { if (count is not null) count.Text = max.ToString(); }, 50);
+        count = Field(Lang.T("Quantity"), max > 1 ? all : null);
         if (max == 1) count.Text = "1";
-        var price = Field(Lang.T("Цена за 1 шт."));
+        var price = Field(Lang.T("Price per piece"));
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         w.Body.AddChild(buttons);
-        buttons.AddChild(L2Ui.Button("ОК", () =>
+        buttons.AddChild(L2Ui.Button("OK", () =>
         {
-            if (!long.TryParse(count.Text, out long c) || c < 1 || c > max) { ShowNotice(Lang.T("Укажите количество.")); return; }
-            if (!long.TryParse(price.Text, out long p) || p < 0) { ShowNotice(Lang.T("Укажите цену.")); return; }
+            if (!long.TryParse(count.Text, out long c) || c < 1 || c > max) { ShowNotice(Lang.T("Enter the count.")); return; }
+            if (!long.TryParse(price.Text, out long p) || p < 0) { ShowNotice(Lang.T("Enter the price.")); return; }
             Close();
             // the store window is rebuilt after the question is gone
             Callable.From(() => done(c, p)).CallDeferred();
         }, 90));
-        buttons.AddChild(L2Ui.Button("Отмена", Close, 90));
+        buttons.AddChild(L2Ui.Button(Lang.T("Cancel"), Close, 90));
         count.GrabFocus();
     }
 
@@ -528,7 +528,7 @@ public partial class GameView
     private static string RecipeText(int id)
     {
         if (Recipe(id) is not { } r) return $"#{id}";
-        var lines = new List<string> { $"{Names.Item(r.Product)}{(r.Count > 1 ? $" x{r.Count}" : "")}", $"{Lang.T("Уровень")} {r.Level}  MP {r.Mp}  {r.Rate}%" };
+        var lines = new List<string> { $"{Names.Item(r.Product)}{(r.Count > 1 ? $" x{r.Count}" : "")}", $"{Lang.T("Level")} {r.Level}  MP {r.Mp}  {r.Rate}%" };
         foreach (var m in r.Mats.Split(',', StringSplitOptions.RemoveEmptyEntries))
         {
             var pc = m.Split(':');
@@ -544,8 +544,8 @@ public partial class GameView
     private void FillWorkshop(L2Window w)
     {
         var m = _world.Market;
-        w.Title = Lang.T("Личная мастерская") + (m.WorkshopKind == 0 ? " (" + Lang.T("Гномья") + ")" : " (" + Lang.T("Общая") + ")");
-        w.Body.AddChild(L2Ui.Label(Lang.T("Сообщение") + ": " + (_workshopTitle.Length > 0 ? _workshopTitle : "—"), L2Ui.Small, new Color(1f, 0.55f, 1f)));
+        w.Title = Lang.T("Private workshop") + (m.WorkshopKind == 0 ? " (" + Lang.T("Dwarven") + ")" : " (" + Lang.T("Common") + ")");
+        w.Body.AddChild(L2Ui.Label(Lang.T("Message") + ": " + (_workshopTitle.Length > 0 ? _workshopTitle : "—"), L2Ui.Small, new Color(1f, 0.55f, 1f)));
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 6);
         w.Body.AddChild(row);
@@ -567,9 +567,9 @@ public partial class GameView
             scroll.AddChild(grid);
             return col;
         }
-        row.AddChild(Column(Lang.T("Рецепты"), $"({m.Recipes.Count})", out var mine));
+        row.AddChild(Column(Lang.T("Recipes"), $"({m.Recipes.Count})", out var mine));
         row.AddChild(new TextureRect { Texture = Assets.LoadTrimmed("sys/L2UI_CT1/SkillWnd_DF_ResearchRoot_RightArrow.png"), CustomMinimumSize = new Vector2(16, 0), StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter });
-        row.AddChild(Column(Lang.T("Изготовление"), $"({_workshopRows.Count})", out var shop));
+        row.AddChild(Column(Lang.T("Making"), $"({_workshopRows.Count})", out var shop));
         foreach (int rid in m.Recipes)
         {
             int recipe = rid;
@@ -580,7 +580,7 @@ public partial class GameView
                 {
                     _workshopRows.RemoveAll(r => r.Recipe == recipe);
                     _workshopRows.Add((recipe, fee));
-                    Fill2("Мастерская", w, FillWorkshop);
+                    Fill2("Workshop", w, FillWorkshop);
                 }), 36, RecipeText(rid)));
         }
         for (int i = 0; i < 48; i++)
@@ -592,31 +592,31 @@ public partial class GameView
                 shop.AddChild(L2Ui.Slot(Recipe(rid) is { } ri ? ItemIcon(ri.Product) : null, "", () =>
                 {
                     _workshopRows.RemoveAll(r => r.Recipe == recipe);
-                    Fill2("Мастерская", w, FillWorkshop);
-                }, 36, RecipeText(rid) + "\n" + $"{Lang.T("Стоимость")}: {fee:N0}"));
+                    Fill2("Workshop", w, FillWorkshop);
+                }, 36, RecipeText(rid) + "\n" + $"{Lang.T("Price")}: {fee:N0}"));
             }
             else shop.AddChild(L2Ui.Slot(null, "", null, 36));
         }
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         buttons.AddThemeConstantOverride("separation", 6);
         w.Body.AddChild(buttons);
-        buttons.AddChild(L2Ui.Button("Редактирование сообщения", () =>
+        buttons.AddChild(L2Ui.Button(Lang.T("Edit message"), () =>
         {
-            var tw = new L2Window(Lang.T("Сообщение мастерской"), new Vector2(320, 130)) { Position = new Vector2(CanvasW / 2 - 160, 160) };
+            var tw = new L2Window(Lang.T("Workshop message"), new Vector2(320, 130)) { Position = new Vector2(CanvasW / 2 - 160, 160) };
             _hudLayer.AddChild(tw);
             var title = new LineEdit { Text = _workshopTitle, CustomMinimumSize = new Vector2(280, 26), MaxLength = 29 };
             tw.Body.AddChild(title);
-            tw.Body.AddChild(L2Ui.Button("ОК", () => { _workshopTitle = title.Text; tw.QueueFree(); Fill2("Мастерская", w, FillWorkshop); }, 90));
+            tw.Body.AddChild(L2Ui.Button("OK", () => { _workshopTitle = title.Text; tw.QueueFree(); Fill2("Workshop", w, FillWorkshop); }, 90));
         }, 170));
-        buttons.AddChild(L2Ui.Button("Прекращение", () =>
+        buttons.AddChild(L2Ui.Button(Lang.T("Stop"), () =>
         {
             Safe(() => _client!.WorkshopQuit());
             _workshopRows.Clear();
             w.Visible = false;
         }, 120));
-        buttons.AddChild(L2Ui.Button("Начало изготовления", () =>
+        buttons.AddChild(L2Ui.Button(Lang.T("Start making"), () =>
         {
-            if (_workshopRows.Count == 0) { ShowNotice(Lang.T("Добавьте рецепты.")); return; }
+            if (_workshopRows.Count == 0) { ShowNotice(Lang.T("Add recipes.")); return; }
             var rows = _workshopRows.ToList();
             string t = _workshopTitle;
             Safe(() =>
@@ -638,19 +638,19 @@ public partial class GameView
         _hudLayer.AddChild(w);
         void Close() { _storeAsk = null; _storeAskClosed = Time.GetTicksMsec() / 1000.0; w.QueueFree(); }
         var row = new HBoxContainer();
-        row.AddChild(L2Ui.Label(Lang.T("Стоимость"), L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(100, 0)));
+        row.AddChild(L2Ui.Label(Lang.T("Price"), L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(100, 0)));
         var fee = new LineEdit { CustomMinimumSize = new Vector2(150, 26), VirtualKeyboardType = LineEdit.VirtualKeyboardTypeEnum.Number };
         row.AddChild(fee);
         w.Body.AddChild(row);
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         w.Body.AddChild(buttons);
-        buttons.AddChild(L2Ui.Button("ОК", () =>
+        buttons.AddChild(L2Ui.Button("OK", () =>
         {
-            if (!long.TryParse(fee.Text, out long f) || f < 0) { ShowNotice(Lang.T("Укажите цену.")); return; }
+            if (!long.TryParse(fee.Text, out long f) || f < 0) { ShowNotice(Lang.T("Enter the price.")); return; }
             Close();
             Callable.From(() => done(f)).CallDeferred();
         }, 90));
-        buttons.AddChild(L2Ui.Button("Отмена", Close, 90));
+        buttons.AddChild(L2Ui.Button(Lang.T("Cancel"), Close, 90));
         fee.GrabFocus();
     }
 
@@ -660,39 +660,39 @@ public partial class GameView
         var m = _world.Market;
         bool sellTo = m.ViewMode == 3;
         string owner = _world.Objects.TryGetValue(m.ViewOwner, out var oo) ? oo.Name : "";
-        w.Title = (sellTo ? Lang.T("Скупка") : Lang.T("Магазин")) + " — " + owner;
-        w.Body.AddChild(L2Ui.Label($"{Lang.T("Адена")}: {m.Adena:N0}", L2Ui.Small, L2Ui.Gold));
-        if (m.ViewMode == 2) w.Body.AddChild(L2Ui.Label("Оптовая продажа: покупается всё сразу.", L2Ui.Small, L2Ui.Dim));
+        w.Title = (sellTo ? Lang.T("Buy store") : Lang.T("Store")) + " — " + owner;
+        w.Body.AddChild(L2Ui.Label($"{Lang.T("Adena")}: {m.Adena:N0}", L2Ui.Small, L2Ui.Gold));
+        if (m.ViewMode == 2) w.Body.AddChild(L2Ui.Label(Lang.T("Package sale: everything is bought at once."), L2Ui.Small, L2Ui.Dim));
         var grid = Grid(6);
         w.Body.AddChild(grid);
         foreach (var it in m.ViewItems)
         {
             var item = it;
             long max = sellTo ? Math.Min(it.Wanted, Math.Max(0, it.Count)) : it.Count;
-            string extra = $"{it.Price:N0}" + (sellTo ? $"  {Lang.T("нужно")} {it.Wanted}" : it.Count > 1 ? $"  x{it.Count}" : "");
+            string extra = $"{it.Price:N0}" + (sellTo ? $"  {Lang.T("wanted")} {it.Wanted}" : it.Count > 1 ? $"  x{it.Count}" : "");
             bool inCart = _cart.Any(c => c.Item.ObjectId == it.ObjectId);
             grid.AddChild(ItemCell(it, extra, () =>
             {
                 if (m.ViewMode == 2) return;
-                if (max <= 0) { ShowNotice(Lang.T("Нет такого предмета.")); return; }
+                if (max <= 0) { ShowNotice(Lang.T("You do not have this item.")); return; }
                 void Put(long c)
                 {
                     _cart.RemoveAll(x => x.Item.ObjectId == item.ObjectId);
                     _cart.Add((item, c));
-                    Fill2("Магазин", w, FillStoreView);
+                    Fill2("Store", w, FillStoreView);
                 }
                 if (max == 1) Put(1); else AskAmount(Names.Item(item.Item), max, false, 0, (c, _) => Put(c));
             }, inCart));
         }
         var cart = m.ViewMode == 2 ? m.ViewItems.Select(i => (i, i.Count)).ToList() : _cart.ToList();
         long total = cart.Sum(c => c.Item1.Price * c.Item2);
-        w.Body.AddChild(L2Ui.Label($"{Lang.T("Итого")}: {total:N0}", L2Ui.Font, total > m.Adena && !sellTo ? new Color(1, 0.5f, 0.4f) : L2Ui.Text));
+        w.Body.AddChild(L2Ui.Label($"{Lang.T("Total")}: {total:N0}", L2Ui.Font, total > m.Adena && !sellTo ? new Color(1, 0.5f, 0.4f) : L2Ui.Text));
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         w.Body.AddChild(buttons);
         int owner2 = m.ViewOwner;
-        buttons.AddChild(L2Ui.Button(sellTo ? "Продать" : "Купить", () =>
+        buttons.AddChild(L2Ui.Button(sellTo ? "Sell" : "Buy", () =>
         {
-            if (cart.Count == 0) { ShowNotice(Lang.T("Выберите предметы.")); return; }
+            if (cart.Count == 0) { ShowNotice(Lang.T("Select items.")); return; }
             Safe(() =>
             {
                 if (sellTo) _client!.SellToStore(owner2, cart.Select(c => (c.Item1.ObjectId, c.Item1.Item, c.Item1.Enchant, c.Item2, c.Item1.Price)).ToList());
@@ -703,6 +703,6 @@ public partial class GameView
             _viewShown = 0;
             w.Visible = false;
         }, 120));
-        buttons.AddChild(L2Ui.Button("Закрыть", () => { lock (_world.Sync) _world.Market.ViewMode = 0; _viewShown = 0; _cart.Clear(); w.Visible = false; }, 110));
+        buttons.AddChild(L2Ui.Button(Lang.T("Close"), () => { lock (_world.Sync) _world.Market.ViewMode = 0; _viewShown = 0; _cart.Clear(); w.Visible = false; }, 110));
     }
 }

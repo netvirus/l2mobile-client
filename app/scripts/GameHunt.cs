@@ -7,7 +7,7 @@ using L2Net;
 // Auto-hunt (the "Auto Play" of the modern clients): the character picks a monster near the place where it was switched on,
 // attacks it (with the attack skills of the bar), picks up the drop, drinks a healing potion when hurt, takes the next monster
 // and goes back to the spot when there is nothing left around. Buffs (UpdateAutoBuffs) work on their own and have priority.
-// Switched by the "АВТО" ring button (long press: the settings window); a manual move (joystick, tap on the ground) ends it.
+// Switched by the "AUTO" ring button (long press: the settings window); a manual move (joystick, tap on the ground) ends it.
 
 public partial class GameView
 {
@@ -77,22 +77,22 @@ public partial class GameView
         {
             _followId = 0;
             FollowRegistry.Remove(_world.Me.ObjectId);
-            ShowNotice(Lang.T("Следование выключено."));
+            ShowNotice(Lang.T("Following is off."));
             World.DebugLog?.Invoke("follow: off");
             return;
         }
         string who;
         lock (_world.Sync)
         {
-            if (_world.PartyLeader == _world.Me.ObjectId) { ShowNotice(Lang.T("Лидер группы не следует за другими.")); return; }
+            if (_world.PartyLeader == _world.Me.ObjectId) { ShowNotice(Lang.T("The party leader does not follow others.")); return; }
             if (oid == _world.Me.ObjectId) return;
             who = _world.Party.TryGetValue(oid, out var m) ? m.Name : "";
         }
-        if (_hunt) StopHunt("Авто-охота выключена: следование.");
+        if (_hunt) StopHunt("Auto-hunt off: following.");
         _followId = oid;
         _followAt = 0;
         FollowRegistry.Set(_world.Me.ObjectId, oid);
-        ShowNotice($"{Lang.T("Следование за")}: {who}");
+        ShowNotice($"{Lang.T("Following")}: {who}");
         World.DebugLog?.Invoke($"follow: on {who} {oid}");
     }
 
@@ -129,13 +129,13 @@ public partial class GameView
 
     private void ToggleHunt()
     {
-        if (_followId != 0) { ShowNotice(Lang.T("Сначала выключите следование (долгое нажатие на члена группы).")); return; }
-        if (_hunt) { StopHunt("Авто-охота выключена."); return; }
+        if (_followId != 0) { ShowNotice(Lang.T("Turn the following off first (long press on a party member).")); return; }
+        if (_hunt) { StopHunt("Auto-hunt off."); return; }
         if (_client is null) return;
         lock (_world.Sync)
         {
             var me = _world.Me;
-            if (me.Dead) { ShowNotice(Lang.T("Персонаж мёртв.")); return; }
+            if (me.Dead) { ShowNotice(Lang.T("The character is dead.")); return; }
             _huntAnchor = (me.X, me.Y, me.Z);
         }
         _hunt = true;
@@ -143,7 +143,7 @@ public partial class GameView
         _huntBlack.Clear(); _huntPickTries.Clear();
         if (_huntGlow is not null) _huntGlow.Visible = true;
         if (_huntGlowBig is not null) _huntGlowBig.Visible = true;
-        ShowNotice(Lang.T("Авто-охота включена."));
+        ShowNotice(Lang.T("Auto-hunt on."));
         UpdateHuntLabel();
     }
 
@@ -161,12 +161,12 @@ public partial class GameView
     private void HuntManualMove()
     {
         _followPauseUntil = Time.GetTicksMsec() / 1000.0 + 2.5;   // steering by hand: the follow waits a moment, it is not ended
-        if (_hunt) StopHunt("Авто-охота выключена: ручное управление.");
+        if (_hunt) StopHunt("Auto-hunt off: manual control.");
     }
 
     private void UpdateHuntLabel()
     {
-        if (_huntLabel is not null) _huntLabel.Text = _hunt && _huntKills > 0 ? _huntKills.ToString() : "АВТО";
+        if (_huntLabel is not null) _huntLabel.Text = _hunt && _huntKills > 0 ? _huntKills.ToString() : "AUTO";
     }
 
     /// <summary>An enemy-targeted active skill: used in the hunt (the player can switch single skills off in the settings).</summary>
@@ -203,7 +203,7 @@ public partial class GameView
         lock (_world.Sync)
         {
             var me = _world.Me;
-            if (me.Dead) { StopHunt("Персонаж погиб: авто-охота выключена."); return; }
+            if (me.Dead) { StopHunt("Character died: auto-hunt off."); return; }
             if (me.Sitting || me.StoreType != 0) return;
             meId = me.ObjectId; myTarget = me.Target;
             (mx, my, mz) = World.Interpolate(me.X, me.Y, me.Z, me.DestX, me.DestY, me.DestZ, me.Moving, me.MoveStarted, me.RunSpeed);
@@ -381,8 +381,8 @@ public partial class GameView
                 }
             }
             World.DebugLog?.Invoke($"hunt: nothing to attack: {byLevel} out of the level difference, {byRange} out of the radius");
-            if (byLevel > 0) ShowNotice(Lang.T("Рядом есть монстры, но их уровень вне разницы уровней: измените её в настройках охоты."));
-            else if (byRange > 0) ShowNotice(Lang.T("Рядом есть монстры вне радиуса охоты: увеличьте радиус в настройках."));
+            if (byLevel > 0) ShowNotice(Lang.T("Monsters are nearby but out of the level difference: change it in the hunt settings."));
+            else if (byRange > 0) ShowNotice(Lang.T("Monsters are nearby but out of the hunt radius: raise it in the settings."));
         }
         if (_huntBlack.Count > 40) foreach (var k in _huntBlack.Where(kv => kv.Value < now).Select(kv => kv.Key).ToList()) _huntBlack.Remove(k);
     }
@@ -391,10 +391,10 @@ public partial class GameView
     private void FillHunt(L2Window w)
     {
         var body = w.Body;
-        body.AddChild(L2Ui.Header("Авто-охота"));
-        var start = L2Ui.Button(_hunt ? "Остановить" : "Начать охоту здесь", () => { ToggleHunt(); Fill("Авто-охота", w); }, 220);
+        body.AddChild(L2Ui.Header(Lang.T("Auto-hunt")));
+        var start = L2Ui.Button(_hunt ? "Stop" : "Hunt here", () => { ToggleHunt(); Fill("Auto-hunt", w); }, 220);
         body.AddChild(start);
-        body.AddChild(L2Ui.Label("Персонаж сам выбирает ближайшего монстра, атакует, добивает, подбирает добычу и берёт следующего. Баффы работают независимо. Ручное движение выключает охоту.", L2Ui.Small, L2Ui.Dim)
+        body.AddChild(L2Ui.Label(Lang.T("The character picks the nearest monster, attacks, finishes it, loots, then takes the next. Buffs work on their own. Manual movement turns hunting off."), L2Ui.Small, L2Ui.Dim)
             .With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(300, 0); }));
 
         void Option(string title, string[] items, int value, Action<int> set)
@@ -415,19 +415,19 @@ public partial class GameView
             body.AddChild(c);
         }
 
-        Option("Радиус охоты", new[] { "Близко (7 м)", "Средне (11 м)", "Далеко (16 м)", "Очень далеко (23 м)" }, GameSettings.HuntRange, v => GameSettings.HuntRange = v);
-        Option("Разница уровней", new[] { "Любая", "до 5", "до 10", "до 15", "до 20", "до 25" }, GameSettings.HuntLevelDiff / 5, v => GameSettings.HuntLevelDiff = v * 5);
-        Option("Зелье лечения при HP", new[] { "Не пить", "ниже 30 %", "ниже 50 %", "ниже 70 %" }, GameSettings.HuntPotion switch { 30 => 1, 50 => 2, 70 => 3, _ => 0 }, v => GameSettings.HuntPotion = v * 20 + (v > 0 ? 10 : 0));
-        Check("Не атаковать в чужом бою", GameSettings.HuntSkipEngaged, v => GameSettings.HuntSkipEngaged = v);
-        Check("Подбирать добычу", GameSettings.HuntPickup, v => GameSettings.HuntPickup = v);
-        Check("Возвращаться на место охоты", GameSettings.HuntReturn, v => GameSettings.HuntReturn = v);
-        Check("Использовать умения с панели", GameSettings.HuntSkills, v => GameSettings.HuntSkills = v);
-        Check("Авто-бафы во время боя", GameSettings.AutoBuffInCombat, v => GameSettings.AutoBuffInCombat = v);
+        Option("Hunt radius", new[] { "Near (7 m)", "Medium (11 m)", "Far (16 m)", "Very far (23 m)" }, GameSettings.HuntRange, v => GameSettings.HuntRange = v);
+        Option("Level difference", new[] { "Any", "up to 5", "up to 10", "up to 15", "up to 20", "up to 25" }, GameSettings.HuntLevelDiff / 5, v => GameSettings.HuntLevelDiff = v * 5);
+        Option("Heal potion at HP", new[] { "Do not drink", "below 30%", "below 50%", "below 70%" }, GameSettings.HuntPotion switch { 30 => 1, 50 => 2, 70 => 3, _ => 0 }, v => GameSettings.HuntPotion = v * 20 + (v > 0 ? 10 : 0));
+        Check("Do not attack others' fights", GameSettings.HuntSkipEngaged, v => GameSettings.HuntSkipEngaged = v);
+        Check("Loot drops", GameSettings.HuntPickup, v => GameSettings.HuntPickup = v);
+        Check("Return to hunt spot", GameSettings.HuntReturn, v => GameSettings.HuntReturn = v);
+        Check("Use shortcut skills", GameSettings.HuntSkills, v => GameSettings.HuntSkills = v);
+        Check("Auto-buffs during combat", GameSettings.AutoBuffInCombat, v => GameSettings.AutoBuffInCombat = v);
 
         // the attack skills that are on the bar: which of them the hunt uses
         var onBar = _world.Shortcuts.Values.Where(sc => sc.Type == 2 && _world.Skills.ContainsKey(sc.Id) && IsHuntSkill(sc.Id)).Select(sc => sc.Id).Distinct().ToList();
-        body.AddChild(L2Ui.Header("Умения для охоты (с панели)"));
-        if (onBar.Count == 0) body.AddChild(L2Ui.Label("На панели нет атакующих умений: персонаж бьёт обычной атакой.", L2Ui.Small, L2Ui.Dim).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(300, 0); }));
+        body.AddChild(L2Ui.Header(Lang.T("Hunt skills (from bar)")));
+        if (onBar.Count == 0) body.AddChild(L2Ui.Label(Lang.T("No attack skills on the bar: normal attack is used."), L2Ui.Small, L2Ui.Dim).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(300, 0); }));
         foreach (int skill in onBar)
         {
             int id = skill;

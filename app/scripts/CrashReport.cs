@@ -4,7 +4,7 @@ using System.Text;
 using Godot;
 
 // Crash report: an exception nobody caught (any thread, async void, a task) is written to user://crash.log before the app dies;
-// on the next start Main shows the report (with "Копировать") and moves it to user://crash_last.log.
+// on the next start Main shows the report (with "Copy") and moves it to user://crash_last.log.
 // Read from the phone without the screen: adb shell "run-as org.l2mobile.client cat files/crash_last.log" (or crash.log before it was shown).
 public static class CrashReport
 {
@@ -61,12 +61,12 @@ public static class CrashReport
 
     public static void Show(Node host, string text)
     {
-        var dialog = new AcceptDialog { Title = "Игра закрылась с ошибкой", OkButtonText = "Закрыть", Exclusive = false };
+        var dialog = new AcceptDialog { Title = "The game closed with an error", OkButtonText = Lang.T("Close"), Exclusive = false };
         var box = new VBoxContainer();
-        box.AddChild(new Label { Text = "В прошлый раз игра упала. Отчёт сохранён в crash_last.log.", AutowrapMode = TextServer.AutowrapMode.WordSmart, CustomMinimumSize = new Vector2(520, 0) });
+        box.AddChild(new Label { Text = Lang.T("The game crashed last time. The report is in crash_last.log."), AutowrapMode = TextServer.AutowrapMode.WordSmart, CustomMinimumSize = new Vector2(520, 0) });
         var body = new TextEdit { Text = text, Editable = false, CustomMinimumSize = new Vector2(520, 260) };
         box.AddChild(body);
-        var copy = new Button { Text = "Копировать" };
+        var copy = new Button { Text = Lang.T("Copy") };
         copy.Pressed += () => DisplayServer.ClipboardSet(text);
         box.AddChild(copy);
         dialog.AddChild(box);

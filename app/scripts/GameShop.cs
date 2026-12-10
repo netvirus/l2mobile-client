@@ -4,14 +4,14 @@ using System.Linq;
 using Godot;
 using L2Net;
 
-// The NPC shop ("Магазин") as the GoD client has it: tabs Купить / Продажа / Выкуп, the list on the left (what the merchant sells, my
+// The NPC shop ("Store") as the GoD client has it: tabs Buy / Sell / Redeem, the list on the left (what the merchant sells, my
 // items, what I sold lately), the cart on the right (up to 32 rows), my adena and weight, the total price, the action button and
-// Отменить. A tap on a cell on the left puts it into the cart (a stack asks the count on the number pad), a tap in the cart takes it
+// Cancel. A tap on a cell on the left puts it into the cart (a stack asks the count on the number pad), a tap in the cart takes it
 // out. Formats: L2Net/Market.cs (OnShop), requests GameClient.ShopBuy / ShopSell / ShopRefund / ShopClose.
 
 public partial class GameView
 {
-    private const string ShopWindow = "Магазин NPC";
+    private const string ShopWindow = "NPC shop";
     private const int ShopMaxRows = 32;
     private int _shopSeen = -1, _shopTab;
     private bool _shopShown;
@@ -100,7 +100,7 @@ public partial class GameView
         if (sig != _bagSig)
         {
             _bagSig = sig;
-            if (_windows.TryGetValue("Инвентарь", out var iw) && iw.Visible) Fill("Инвентарь", iw);
+            if (_windows.TryGetValue("Inventory", out var iw) && iw.Visible) Fill("Inventory", iw);
         }
     }
 
@@ -110,14 +110,14 @@ public partial class GameView
 
     private void FillShop(L2Window w)
     {
-        w.Title = "Магазин";
+        w.Title = "Store";
         var m = _world.Market;
         var list = _shopTab switch { 0 => m.ShopBuy, 1 => m.ShopSell, _ => m.ShopRefund };
         // the tabs
         var tabs = new HBoxContainer();
         tabs.AddThemeConstantOverride("separation", 2);
         w.Body.AddChild(tabs);
-        string[] names = { "Купить", "Продажа", "Выкуп" };
+        string[] names = { "Buy", "Sell", "Redeem" };
         for (int i = 0; i < names.Length; i++)
         {
             int tab = i;
@@ -156,8 +156,8 @@ public partial class GameView
         {
             string name = (r.Enchant > 0 ? $"+{r.Enchant} " : "") + Names.Item(r.Item);
             long unit = _shopTab == 2 ? r.Price / Math.Max(1, r.Count) : r.Price;
-            string t = $"{name}\n{Lang.T("Цена")}: {Adena(unit)} {Lang.T("аден")}";
-            if (_shopTab != 0 && r.Count > 1) t += $"\n{Lang.T("Количество")}: {Adena(r.Count)}";
+            string t = $"{name}\n{Lang.T("Price")}: {Adena(unit)} {Lang.T("adena")}";
+            if (_shopTab != 0 && r.Count > 1) t += $"\n{Lang.T("Quantity")}: {Adena(r.Count)}";
             return t;
         }
 
@@ -166,14 +166,14 @@ public partial class GameView
         w.Body.AddChild(columnsRow);
         var left = new VBoxContainer();
         columnsRow.AddChild(left);
-        left.AddChild(L2Ui.Label(_shopTab switch { 0 => "Списки магазинов", 1 => "Инвентарь", _ => "Проданное" }, L2Ui.Font, L2Ui.Text));
+        left.AddChild(L2Ui.Label(_shopTab switch { 0 => "Shop lists", 1 => "Inventory", _ => Lang.T("Sold") }, L2Ui.Font, L2Ui.Text));
         _cellScrolls.Clear();
         left.AddChild(Cells(out var leftGrid));
         _shopLeftScroll = _cellScrolls[0];
         columnsRow.AddChild(L2Ui.Label("➤", L2Ui.TitleFont, L2Ui.Dim).With(l => l.VerticalAlignment = VerticalAlignment.Center));
         var right = new VBoxContainer();
         columnsRow.AddChild(right);
-        right.AddChild(L2Ui.Label(_shopTab switch { 0 => "Покупка", 1 => "Продажа", _ => "Выкуп" }, L2Ui.Font, L2Ui.Text));
+        right.AddChild(L2Ui.Label(_shopTab switch { 0 => "Buy", 1 => "Sell", _ => "Redeem" }, L2Ui.Font, L2Ui.Text));
         right.AddChild(Cells(out var rightGrid));
         _shopRightScroll = _cellScrolls[1];
 
@@ -188,7 +188,7 @@ public partial class GameView
             long inCart = _shopCart.Where(c => c.Row == r).Sum(c => c.Count);
             long left_ = _shopTab == 0 ? r.Count : r.Count - inCart;
             string corner = GradeLetter(r.Item);   // only the grade on the icon (counts are in the tooltip and on the pad)
-            leftGrid.AddChild(L2Ui.Slot(ItemIcon(r.Item), corner, left_ > 0 || _shopTab == 0 ? DoubleTap(() => ShopAdd(w, r)) : null, cell, Tip(r) + "\n" + Lang.T("Двойной тап: выбрать")));
+            leftGrid.AddChild(L2Ui.Slot(ItemIcon(r.Item), corner, left_ > 0 || _shopTab == 0 ? DoubleTap(() => ShopAdd(w, r)) : null, cell, Tip(r) + "\n" + Lang.T("Double tap: choose")));
         }
         // the cart: a tap takes the row out
         for (int i = 0; i < 36; i++)
@@ -196,7 +196,7 @@ public partial class GameView
             if (i >= _shopCart.Count) { rightGrid.AddChild(L2Ui.Slot(null, "", null, cell)); continue; }
             var (r, count) = _shopCart[i];
             int index = i;
-            rightGrid.AddChild(L2Ui.Slot(ItemIcon(r.Item), GradeLetter(r.Item), DoubleTap(() => { _shopCart.RemoveAt(index); Fill2(ShopWindow, w, FillShop); }), cell, Tip(r) + $"\n{Lang.T("Количество")}: {Adena(count)}"));
+            rightGrid.AddChild(L2Ui.Slot(ItemIcon(r.Item), GradeLetter(r.Item), DoubleTap(() => { _shopCart.RemoveAt(index); Fill2(ShopWindow, w, FillShop); }), cell, Tip(r) + $"\n{Lang.T("Quantity")}: {Adena(count)}"));
         }
 
         RestoreScroll(_shopLeftScroll, _shopLeftPos);
@@ -209,12 +209,12 @@ public partial class GameView
         var mine = new VBoxContainer { CustomMinimumSize = new Vector2(columns * (cell + 1) + 14, 0) };
         info.AddChild(mine);
         var adenaRow = new HBoxContainer();
-        adenaRow.AddChild(L2Ui.Label("аден", L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(46, 0)));
+        adenaRow.AddChild(L2Ui.Label(Lang.T("adena"), L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(46, 0)));
         adenaRow.AddChild(new TextureRect { Texture = ItemIcon(57), CustomMinimumSize = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter });
         adenaRow.AddChild(L2Ui.Label(Adena(MyAdena()), L2Ui.Font, Colors.White));
         mine.AddChild(adenaRow);
         var weightRow = new HBoxContainer();
-        weightRow.AddChild(L2Ui.Label("Вес", L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(46, 0)));
+        weightRow.AddChild(L2Ui.Label(Lang.T("Weight"), L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(46, 0)));
         var weight = L2Ui.Gauge("exp", 150, 12);
         long wv = Info("Weight"), wm = Math.Max(1, Info("Max weight"));
         L2Ui.SetWeightGauge(weight, wv, wm, $"{wv * 100.0 / wm:0.##}%");
@@ -222,7 +222,7 @@ public partial class GameView
         mine.AddChild(weightRow);
         long total = _shopCart.Sum(c => _shopTab == 2 ? c.Row.Price : c.Row.Price * c.Count);
         var price = new HBoxContainer();
-        price.AddChild(L2Ui.Label("Цена", L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(46, 0)));
+        price.AddChild(L2Ui.Label(Lang.T("Price"), L2Ui.Font, L2Ui.Text).With(l => l.CustomMinimumSize = new Vector2(46, 0)));
         price.AddChild(new TextureRect { Texture = ItemIcon(57), CustomMinimumSize = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter });
         bool tooMuch = _shopTab != 1 && total > MyAdena();
         price.AddChild(L2Ui.Label(Adena(total), L2Ui.Font, tooMuch ? new Color(1f, 0.4f, 0.35f) : Colors.White));
@@ -231,10 +231,10 @@ public partial class GameView
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         buttons.AddThemeConstantOverride("separation", 10);
         w.Body.AddChild(buttons);
-        var go = L2Ui.Button(_shopTab switch { 0 => "Купить", 1 => "Продажа", _ => "Выкупить" }, () => ShopConfirm(w), 120);
+        var go = L2Ui.Button(_shopTab switch { 0 => "Buy", 1 => "Sell", _ => "Redeem" }, () => ShopConfirm(w), 120);
         go.Disabled = _shopCart.Count == 0 || tooMuch;
         buttons.AddChild(go);
-        buttons.AddChild(L2Ui.Button("Отменить", CloseShop, 120));
+        buttons.AddChild(L2Ui.Button(Lang.T("Cancel"), CloseShop, 120));
     }
 
     /// <summary>A choice in a shop takes a double tap (a single tap only shows the item): the second tap within half a second does it.</summary>
@@ -252,7 +252,7 @@ public partial class GameView
     /// <summary>A cell of the list into the cart; stacks ask the count.</summary>
     private void ShopAdd(L2Window w, ShopRow r)
     {
-        if (_shopCart.Count >= ShopMaxRows) { ShowNotice(Lang.T("Корзина заполнена.")); return; }
+        if (_shopCart.Count >= ShopMaxRows) { ShowNotice(Lang.T("The cart is full.")); return; }
         long max;
         lock (_world.Sync)
         {
@@ -266,7 +266,7 @@ public partial class GameView
         if (_shopTab == 2) stack = false;
         if (stack && max > 1)
         {
-            string prompt = (_shopTab == 0 ? "Купить: " : "Продать: ") + Names.Item(r.Item);
+            string prompt = (_shopTab == 0 ? "Buy: " : "Sell: ") + Names.Item(r.Item);
             AskCountPad(prompt, max, r.Item, c => ShopPut(w, r, c));
         }
         else ShopPut(w, r, _shopTab == 2 ? r.Count : 1);
@@ -280,7 +280,7 @@ public partial class GameView
         if (_shopTab == 2) { if (at < 0) _shopCart.Add((r, count)); }
         else if (at >= 0 && stack) _shopCart[at] = (r, _shopCart[at].Count + count);
         else if (_shopCart.Count < ShopMaxRows) _shopCart.Add((r, count));
-        else ShowNotice(Lang.T("Корзина заполнена."));
+        else ShowNotice(Lang.T("The cart is full."));
         Fill2(ShopWindow, w, FillShop);
     }
 
@@ -363,9 +363,9 @@ public partial class GameView
                 e.Produced.Select(p => $"+ {Names.Item(p.Item)} x{p.Count}")
                 .Concat(e.Consumed.Select(c => $"- {Names.Item(c.Item)} x{c.Count}")));
             int ex = e.ExchangeId;
-            var go = L2Ui.Button(Lang.T("Обмен"), () =>
+            var go = L2Ui.Button(Lang.T("Trade"), () =>
             {
-                AskCountPad(Lang.T("Количество"), 9999, recv, n =>
+                AskCountPad(Lang.T("Quantity"), 9999, recv, n =>
                 {
                     if (n <= 0) return;
                     Safe(() => _client!.MultiSellChoose(listId, ex, n, e.Enchant));

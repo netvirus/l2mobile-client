@@ -75,10 +75,10 @@ public static class Assets
     private static readonly Dictionary<string, Texture2D?> Textures = new();
     private static readonly Dictionary<string, Image?> Images = new();
 
-    /// <summary>The table of the chosen language: x.en.tsv next to x.tsv when the game is in English.</summary>
+    /// <summary>Language table: x.en.tsv next to x.tsv when the UI is not Russian (Español uses western tables).</summary>
     public static string Localized(string rel)
     {
-        if (GameSettings.Language == "en")
+        if (GameSettings.Language != "ru")
         {
             string en = PathOf(System.IO.Path.ChangeExtension(rel, ".en" + System.IO.Path.GetExtension(rel)));
             if (System.IO.File.Exists(en)) return en;

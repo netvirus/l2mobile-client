@@ -114,7 +114,7 @@ public partial class GameView : Node3D
         if (start is { } st) from = st;
         else
         {
-            OpenWindow("Инвентарь");
+            OpenWindow("Inventory");
             await ToSignal(GetTree().CreateTimer(1.5), SceneTreeTimer.SignalName.Timeout);
             DragSlot? first = null;
             foreach (var slot in NpcModels.FindAll<DragSlot>(_hudLayer)) if (slot.Drag is { Type: 1 } && slot.GetParent() is GridContainer { Columns: 10 }) { first = slot; break; }
@@ -277,7 +277,7 @@ public partial class GameView : Node3D
                 AddChild(g);
                 g.GlobalPosition = _meNode.GlobalPosition + new Vector3(2.5f, 0, 0);
             };
-        // Desktop check: L2_OPEN=Статус,Меню opens windows after a few seconds.
+        // Desktop check: L2_OPEN=Status,Menu opens windows after a few seconds.
         var open = System.Environment.GetEnvironmentVariable("L2_OPEN");
         if (!string.IsNullOrEmpty(open))
             GetTree().CreateTimer(15).Timeout += () => { foreach (var n in open.Split(',')) if (!(_windows.TryGetValue(n, out var ow) && ow.Visible)) OpenWindow(n); };
@@ -289,7 +289,7 @@ public partial class GameView : Node3D
                 if (System.Environment.GetEnvironmentVariable("L2_FAKETARGET") == "1") _world.Me.Target = 900001;
             _world.Objects[900001] = new WorldObject { ObjectId = 900001, Kind = ObjectKind.Npc, Template = 1000000 + f[0], Name = L2Net.Names.Npc(1000000 + f[0]), X = f[1], Y = f[2], Z = f[3], Heading = f.Length > 4 ? f[4] : 0, CollisionHeight = 24, CollisionRadius = 8 };
         }
-        // Desktop check: L2_TRADETEST=1 (or 2: my Принять pressed) shows the trade window with sample items after 10 s.
+        // Desktop check: L2_TRADETEST=1 (or 2: my Accept pressed) shows the trade window with sample items after 10 s.
         if (System.Environment.GetEnvironmentVariable("L2_TRADETEST") is { Length: > 0 } tradeTest)
             GetTree().CreateTimer(10).Timeout += () => DebugTrade(tradeTest == "2");
         // Desktop check: L2_SHOPTEST=<tab 0..2> shows the NPC shop with sample rows after 10 s.
@@ -338,7 +338,7 @@ public partial class GameView : Node3D
         }
         // Desktop check: L2_FAKESESS=a,b,c shows the window buttons of several characters (the first one active).
         if (System.Environment.GetEnvironmentVariable("L2_FAKESESS") is { Length: > 0 } fakeSess) SetSessions(fakeSess.Split(',').ToList(), 0);
-        ShowNotice(_geo is null ? Lang.T("Геоданных нет на телефоне: земля ровная.") : "");
+        ShowNotice(_geo is null ? Lang.T("No geodata on the phone: the ground is flat.") : "");
     }
 
     // ------------------------------------------------------------------ several game windows (characters) in one client
@@ -479,9 +479,9 @@ public partial class GameView : Node3D
 
     private void Safe(Action action)
     {
-        if (_client is null) { ShowNotice(Lang.T("Воспроизведение записи: действия недоступны.")); return; }
+        if (_client is null) { ShowNotice(Lang.T("Replay: actions are not available.")); return; }
         try { action(); }
-        catch (Exception e) { ShowNotice("Ошибка: " + e.Message); }
+        catch (Exception e) { ShowNotice("Error: " + e.Message); }
     }
 
     // ------------------------------------------------------------------ actions
@@ -509,7 +509,7 @@ public partial class GameView : Node3D
                 .FirstOrDefault(o => Dist2(o.X, o.Y, me.X, me.Y) < 2000.0 * 2000.0);
         }
         if (best is not null) Safe(() => _client!.Action(best.ObjectId));
-        else ShowNotice(Lang.T("Рядом нет целей."));
+        else ShowNotice(Lang.T("No targets nearby."));
     }
 
     private void PickUp()
@@ -522,7 +522,7 @@ public partial class GameView : Node3D
                 .OrderBy(o => Dist2(o.X, o.Y, me.X, me.Y)).FirstOrDefault(o => Dist2(o.X, o.Y, me.X, me.Y) < 600.0 * 600.0);
         }
         if (item is not null) Safe(() => _client!.Action(item.ObjectId));
-        else ShowNotice(Lang.T("Рядом нечего поднять."));
+        else ShowNotice(Lang.T("Nothing to pick up nearby."));
     }
 
     private static double Dist2(double x1, double y1, double x2, double y2) => (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2);
@@ -639,7 +639,7 @@ public partial class GameView : Node3D
                 _meHero?.QueueFree();
                 _meHero = meHero ? FxPlayer.Spawn("e_u091_hero_a", _meNode, 1f, 0, loop: true, center: 1.4f) : null;
             }
-            _nameLabel.Text = $"{me.Name}  ур. {me.Level}{(me.Dead ? "  (мёртв)" : "")}";
+            _nameLabel.Text = $"{me.Name}  lv. {me.Level}{(me.Dead ? "  (dead)" : "")}";
             _meLabel.Text = me.Name;
             _meLabel.Modulate = PvpColor(me.PvpFlag, me.Karma, me.BlinkSince);
             // right over my head, as over everyone: my collision height (UserInfo) like a creature's BodyHeight + 0.7
@@ -793,7 +793,7 @@ public partial class GameView : Node3D
         {
             _teleportsSeen = teleports;
             ShowLoading();
-            if (_windows.TryGetValue("Диалог", out var dialogWindow)) dialogWindow.Visible = false;   // as the client after a teleport
+            if (_windows.TryGetValue("Dialog", out var dialogWindow)) dialogWindow.Visible = false;   // as the client after a teleport
         }
         AutoAnswerOwn();
         UpdateConfirm();
@@ -1009,21 +1009,21 @@ public partial class GameView : Node3D
 
     private static readonly Dictionary<int, bool> SummonSkills = new();
     private static readonly Dictionary<int, bool> ShotSkills = new();
-    /// <summary>Skills of shot items (Заряд Души / Духа, of the beast too): known ids, else by the client's skill name.</summary>
+    /// <summary>Skills of shot items (Soulshot / Spirit, of the beast too): known ids, else by the client's skill name.</summary>
     private static bool IsShotSkill(int skill)
     {
         if (SoulShots.Contains(skill) || SpiritShots.Contains(skill)) return true;
         if (ShotSkills.TryGetValue(skill, out bool known)) return known;
         string name = SkillInfo(skill, 1).Name;
-        return ShotSkills[skill] = name.Contains("Заряд Души") || name.Contains("Заряд Духа") || name.Contains("Shot", StringComparison.OrdinalIgnoreCase);
+        return ShotSkills[skill] = name.Contains("Soulshot") || name.Contains("Spiritshot") || name.Contains("Shot", StringComparison.OrdinalIgnoreCase);
     }
-    private static bool IsSpiritShot(int skill) => SpiritShots.Contains(skill) || SkillInfo(skill, 1).Name.Contains("Духа") || SkillInfo(skill, 1).Name.Contains("Spirit", StringComparison.OrdinalIgnoreCase);
+    private static bool IsSpiritShot(int skill) => SpiritShots.Contains(skill) || SkillInfo(skill, 1).Name.Contains("Spirit") || SkillInfo(skill, 1).Name.Contains("Spirit", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSummonSkill(int skill)
     {
         if (SummonSkills.TryGetValue(skill, out bool known)) return known;
         string name = SkillInfo(skill, 1).Name;
-        return SummonSkills[skill] = name.StartsWith("Призыв") || name.StartsWith("Призвать") || name.StartsWith("Вызов") || name.StartsWith("Summon");
+        return SummonSkills[skill] = name.StartsWith("Призыв") || name.StartsWith("Summon") || name.StartsWith("Challenge") || name.StartsWith("Summon");
     }
 
     private static Dictionary<(int, int), float>? _reuse;
@@ -2151,7 +2151,7 @@ public static class StoreSign
             };
             owner.AddChild(label);
         }
-        string kind = type switch { 3 => "Покупка", 5 => "Мастерская", 8 => "Пакетная продажа", _ => "Продажа" };
+        string kind = type switch { 3 => "Buy", 5 => "Workshop", 8 => "Package sale", _ => "Sell" };
         string text = $"<{Lang.T(kind)}>" + (msg.Length > 0 ? "\n" + msg : "");
         if (label.Text != text) label.Text = text;
         label.Position = Vector3.Up * height;
@@ -2171,7 +2171,7 @@ public static class NpcTitles
         if (_table is null)
         {
             _table = new();
-            string path = Assets.PathOf(GameSettings.Language == "en" ? "icons/npctitles.en.tsv" : "icons/npctitles.tsv");
+            string path = Assets.PathOf(GameSettings.Language != "ru" ? "icons/npctitles.en.tsv" : "icons/npctitles.tsv");
             if (!System.IO.File.Exists(path)) path = Assets.PathOf("icons/npctitles.tsv");
             if (System.IO.File.Exists(path))
                 foreach (var line in System.IO.File.ReadLines(path))

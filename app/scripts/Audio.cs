@@ -76,7 +76,7 @@ public partial class Audio : Node
         {
             Index();
             // voices exist per language (tutorial_voice_001a-ru / -e): the chosen one first
-            string lang = GameSettings.Language == "en" ? "-e" : "-ru";
+            string lang = GameSettings.Language != "ru" ? "-e" : "-ru";
             if (!_byName!.TryGetValue(parts[^1] + lang, out path) && !_byName.TryGetValue(parts[^1], out path))
                 _byName.TryGetValue(parts[^1] + (lang == "-e" ? "-ru" : "-e"), out path);
         }
@@ -333,7 +333,7 @@ public partial class Audio : Node
         // the sound index finds the name in any package when a language lacks it)
         int dot = name.IndexOf('.');
         string pkg = dot > 0 ? name[..dot] : "npcdialog";
-        string lang = GameSettings.Language == "en" && pkg == "npcdialog1" ? "e" : "ru";
+        string lang = GameSettings.Language != "ru" && pkg == "npcdialog1" ? "e" : "ru";
         return $"{pkg}_{lang}.{name[(dot + 1)..]}";
     }
 

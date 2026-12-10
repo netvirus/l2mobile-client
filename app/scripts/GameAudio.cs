@@ -149,7 +149,7 @@ public partial class GameView
     {
         string kind = name switch
         {
-            "Статус" => "charstat", "Инвентарь" => "inventory", "Карта" => "map", "Меню" or "Настройки" => "system",
+            "Status" => "charstat", "Inventory" => "inventory", "Map" => "map", "Menu" or "Options" => "system",
             _ => "",
         };
         Audio.Instance?.Play(kind.Length > 0 ? $"interfacesound.{kind}_{(open ? "open" : "close")}_01" : "interfacesound.click_01");
