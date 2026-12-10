@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO;
 using System.Net.Sockets;
 
 namespace L2Net;
@@ -16,7 +17,7 @@ public sealed class GameException : Exception
 /// <summary>A character of the selection screen: appearance and worn items come with the list.</summary>
 public sealed record CharacterSlot(int Slot, string Name, int Id, int Level, int Class, int Sex = 0, int Race = 0, int Face = 0,
     int HairStyle = 0, int HairColor = 0, int[]? Items = null, int DeleteTime = 0, double Hp = 0, double MaxHp = 0, double Mp = 0,
-    double MaxMp = 0, long Sp = 0, double ExpPercent = 0, int Vitality = 0, int Karma = 0);
+    double MaxMp = 0, long Sp = 0, double ExpPercent = 0, int Vitality = 0, int Karma = 0, long Xp = 0);
 
 /// <summary>A class the server lets a new character start with (NewCharacter 0x0D): the race and the stat limits
 /// (STR, DEX, CON, INT, WIT, MEN: maximum, recommended, minimum).</summary>
@@ -29,11 +30,70 @@ public sealed class GameClient : IDisposable
 {
     /// <summary>Revision sent in VersionCheck. 4140 = the GoD 414 layouts and the mobile client kind on our server
     /// (extra packets such as ExMobileSetEnchant); a server without that kind refuses it and the client retries with
-    /// 414 (see <see cref="RevisionRefused"/>).</summary>
+    /// 414 (see <see cref="RevisionRefused"/>). For Gracia Final / NetPro use <c>87</c> via <see cref="ConfigureProtocol"/>.</summary>
     public static int ClientRevision = 4140;
     public const int GodRevision = 414;
+    public const int Gf87Revision = 87;
 
-    // L2Server InitClientDecryptionKey: the 256-byte client file key the real client sends in Version (from the bot).
+    /// <summary>Active protocol profile: <c>414</c> (GoD) or <c>87</c>/<c>gf87</c> (Gracia Final).</summary>
+    public static string ProtocolId { get; private set; } = "414";
+    public static bool IsGf87 => ProtocolId is "87" or "gf87";
+
+    /// <summary>CliExt wire (checksum + XOR). Diego: VPS [CliExt] Enabled=0 — leave OFF.</summary>
+    public static bool UseCliExt { get; set; }
+
+    /// <summary>Must match ServerExt.ini [CliExt] Version when UseCliExt is on (Diego: v6 worked, v4 did not).</summary>
+    public static int CliExtVersion { get; set; } = 6;
+
+    /// <summary>Legacy diagnostic: after GameCipher on C→S, XOR every byte.
+    /// Superseded by <see cref="OpcodeObfuscator"/> (KeyPacket seed). Keep 0 unless L2_POST_XOR is set.
+    /// The old 0xA6/0x0C “constants” were <c>0x2B ^ encode(0x2B)</c> for that session’s seed — not a cipher key.</summary>
+    public static byte PostCryptXor { get; set; }
+
+    /// <summary>GF87 AuthLogin: if true, send PC layout 59B (extra D 0x52). If false, stock SdddddQ 55B.</summary>
+    public static bool UsePcAuthLogin59 { get; set; }
+
+    /// <summary>Select embedded packet schema + handshake revision. Call before connecting.
+    /// GF87: hAuthD login checksum. CliExt OFF by default; set L2_CLIEXT=1 for Version=6 diagnostic
+    /// (Diego: v4 failed on PC, v6 worked when briefly enabled).</summary>
+    public static void ConfigureProtocol(string id)
+    {
+        id = (id ?? "414").Trim().ToLowerInvariant();
+        UseCliExt = Environment.GetEnvironmentVariable("L2_CLIEXT") is "1" or "true" or "yes";
+        CliExtVersion = 6;
+        if (int.TryParse(Environment.GetEnvironmentVariable("L2_CLIEXT_VERSION"), out int ver) && ver is 4 or 6)
+            CliExtVersion = ver;
+        PostCryptXor = 0;
+        UsePcAuthLogin59 = false;
+
+        if (id is "87" or "gf87")
+        {
+            ProtocolId = "87";
+            ClientRevision = Gf87Revision;
+            LoginCrypt.UseHAuthDChecksum = true;
+            // Live PC CliExt=0: 59B uid-first + D(0x52). Opcode shuffle from KeyPacket seed (not post-XOR).
+            UsePcAuthLogin59 = Environment.GetEnvironmentVariable("L2_AUTH_PC59") is not "0" and not "false";
+            PostCryptXor = 0;
+            var xorEnv = Environment.GetEnvironmentVariable("L2_POST_XOR");
+            if (!string.IsNullOrWhiteSpace(xorEnv))
+            {
+                if (xorEnv is "0" or "off" or "false") PostCryptXor = 0;
+                else if (xorEnv.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                    PostCryptXor = Convert.ToByte(xorEnv, 16);
+                else if (byte.TryParse(xorEnv, out byte xb)) PostCryptXor = xb;
+            }
+            if (Environment.GetEnvironmentVariable("L2_XOR_A6") is "1" or "true" or "yes") PostCryptXor = 0xA6;
+        }
+        else
+        {
+            ProtocolId = "414";
+            ClientRevision = 4140;
+            LoginCrypt.UseHAuthDChecksum = false;
+        }
+    }
+
+    // XOR-"00000035" blob from GF Engine.dll / l2.exe / L2Server.exe (identical). Stock VersionPacket
+    // compares the decoded 256 bytes to g_nClientFileDecryptionKey ("invalid nkey" if mismatch).
     private const string EncryptedClientKey =
         "97df398472ddf737ef0a0cd17e8d172f0fef1661a38a8ae1d6e829bc1c6e4c3cfc19292dda9ef90175e46e7394a18850" +
         "b6417d03be6eea274d3ed1dde5b5d7bde72cc0a0b71d03608655633881793a02c9a67d9ef2b45eb7c08d4be329083ce" +
@@ -42,7 +102,7 @@ public sealed class GameClient : IDisposable
     public static readonly byte[] ClientKey = EncryptedClientKey.Select((ch, i) => (byte)(ch ^ "00000035"[i % 8])).ToArray();
 
     /// <summary>Client language sent at login: the server answers with its HTML of that language (8 Russian, 1 English).</summary>
-    public static int Language = 8;
+    public static int Language = 1;
 
     public const int SayAll = 0, SayShout = 1, SayTell = 2, SayParty = 3, SayClan = 4;
 
@@ -50,21 +110,25 @@ public sealed class GameClient : IDisposable
     private readonly NetworkStream _stream;
     private readonly object _sendLock = new();
     private GameCipher? _in, _out;
+    private OpcodeObfuscator? _opcodeObf;
+    private readonly CliExtWire _cliExt = new();
     private Thread? _reader;
     private volatile bool _running;
+    private bool _gfInvLogged, _gfSkillLogged;
 
     public GameClient(string host, int port, LoginResult login, string account)
     {
         Login = login;
         Account = account;
-        _tcp = new TcpClient { ReceiveTimeout = 30000, SendTimeout = 15000, NoDelay = true };
+        // Short SendTimeout: a bad C→S packet must not freeze the Godot main thread for 15s on Write.
+        _tcp = new TcpClient { ReceiveTimeout = 30000, SendTimeout = 3000, NoDelay = true };
         _tcp.Connect(host, port);
         _stream = _tcp.GetStream();
     }
 
     public LoginResult Login { get; }
     public string Account { get; }
-    public Protocol Protocol { get; set; } = Protocol.LoadEmbedded();
+    public Protocol Protocol { get; set; } = Protocol.LoadEmbedded(ProtocolId);
     public World World { get; private set; } = new();
 
     /// <summary>Raised on the reader thread when the server returned to the character selection (after Restart).</summary>
@@ -98,7 +162,20 @@ public sealed class GameClient : IDisposable
     {
         lock (_sendLock)
         {
+            // CliExt (Enabled=1): checksum + GameCipher + CliExt XOR.
+            // GF87 CliExt=0: obfuscate C→S opcodes from KeyPacket seed, then GameCipher.
+            // Optional L2_POST_XOR is a legacy wire-equivalent hack (op^X via cipher chain) — leave 0.
+            bool cliExt = UseCliExt && _out is not null && body.Length > 0 && body[0] != 0x0E;
+            if (cliExt) body = _cliExt.AppendChecksum(body);
+            bool gameCrypt = _out is not null;
+            if (!cliExt && IsGf87 && gameCrypt && _opcodeObf is { Enabled: true } && body.Length > 0)
+                _opcodeObf.EncodeClientPacket(body);
             _out?.Encrypt(body);
+            if (cliExt) CliExtWire.Xor(body, CliExtVersion);
+            else if (IsGf87 && gameCrypt && PostCryptXor != 0)
+            {
+                for (int i = 0; i < body.Length; i++) body[i] ^= PostCryptXor;
+            }
             var frame = new byte[body.Length + 2];
             BinaryPrimitives.WriteUInt16LittleEndian(frame, (ushort)frame.Length);
             body.CopyTo(frame, 2);
@@ -116,24 +193,93 @@ public sealed class GameClient : IDisposable
     /// <summary>Version, key, login: fills Characters (the selection screen).</summary>
     public void Connect()
     {
-        Send(new PacketWriter(0x0E).D(ClientRevision).B(ClientKey).D(0).ToArray());
+        // ProtocolVersion 0x0E: d revision + b[256] ClientKey + d crc.
+        // PC GF87 trail is LE 0x601F5D11 (wire bytes 11 5D 1F 60); GoD keeps 0.
+        int versionTrail = IsGf87 ? unchecked((int)0x601F5D11) : 0;
+        Send(new PacketWriter(0x0E).D(ClientRevision).B(ClientKey).D(versionTrail).ToArray());
         PacketReader r;
         try { r = new PacketReader(Receive()); }
-        catch (Exception) when (ClientRevision != GodRevision) { throw new RevisionRefused(ClientRevision); }   // dropped instead of a refusal
-        if (r.C() != 0x2E) throw new GameException("expected VersionCheck");
-        if (r.C() != 1)
+        catch (Exception) when (ClientRevision != GodRevision && !IsGf87)
+        { throw new RevisionRefused(ClientRevision); }
+        catch (Exception e)
+        { throw new GameException($"version: connection closed ({e.Message})"); }
+        byte verOp = r.C();
+        if (verOp != 0x2E) throw new GameException($"version: expected VersionCheck, got 0x{verOp:x2}");
+        byte ok = r.C();
+        if (ok != 1)
         {
-            if (ClientRevision != GodRevision) throw new RevisionRefused(ClientRevision);
-            throw new GameException($"server refused client revision {ClientRevision}");
+            if (ClientRevision != GodRevision && !IsGf87) throw new RevisionRefused(ClientRevision);
+            throw new GameException($"version: server refused revision {ClientRevision}");
         }
         var key = r.B(8);
         _in = new GameCipher(key);
         _out = new GameCipher(key);
 
-        // Country code 8 = Russian: the server answers with html_RUSSIA.
-        Send(new PacketWriter(0x2B).S(Account).D(Login.Uid).D(Login.OneTimeKey).D(Login.Uid).D(Login.LoginKey)
-            .D(Language).Q(0).D(0).ToArray());
-        ReadCharacters(Protocol.Decode(WaitFor(0x09)));
+        // KeyPacket tail (GF): D(1) D(1) C(0) D(seed). Non-zero seed → client opcode shuffle.
+        _opcodeObf = null;
+        if (IsGf87)
+        {
+            try
+            {
+                r.D(); r.D(); r.C();
+                uint seed = unchecked((uint)r.D());
+                _opcodeObf = new OpcodeObfuscator(seed);
+                if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+                    World.DebugLog?.Invoke($"KeyPacket seed=0x{seed:x8} obf={_opcodeObf.Enabled} authOp=0x{_opcodeObf.Encode(0x2B):x2}");
+            }
+            catch (Exception)
+            {
+                _opcodeObf = null;
+            }
+        }
+
+        // RequestLogin 0x2B (AuthLogin).
+        // Live PC CliExt=0: SddddddQ 59B uid-first + D(0x52) + Q0; opcode obfuscated then GameCipher.
+        // GoD 414: SdddddQd (uid-first + trailing D0).
+        string account = Account.Trim().ToLowerInvariant();
+        PacketWriter login;
+        if (IsGf87)
+        {
+            login = new PacketWriter(0x2B).S(account)
+                .D(Login.Uid).D(Login.OneTimeKey).D(Login.Uid).D(Login.LoginKey)
+                .D(Language);
+            if (UsePcAuthLogin59) login.D(0x52);
+            login.Q(0);
+        }
+        else
+        {
+            login = new PacketWriter(0x2B).S(account)
+                .D(Login.Uid).D(Login.OneTimeKey).D(Login.Uid).D(Login.LoginKey)
+                .D(Language).Q(0).D(0);
+        }
+        if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+        {
+            int obfOp = _opcodeObf is { Enabled: true } ? _opcodeObf.Encode(0x2B) : 0x2B;
+            World.DebugLog?.Invoke($"AuthLogin 0x2B→0x{obfOp:x2} account={account} gf={(IsGf87 ? (UsePcAuthLogin59 ? "59+0x52" : "55") : "414")} postXor=0x{PostCryptXor:x2} uid={Login.Uid} play={Login.OneTimeKey} sid={Login.LoginKey} len={login.ToArray().Length}");
+        }
+        Send(login.ToArray());
+        try
+        {
+            var body = WaitAny(30000, 0x09, 0x0A);
+            if (body[0] == 0x0A)
+            {
+                int reason = body.Length > 1 ? body[1] : -1;
+                string hint = reason switch
+                {
+                    1 => "system error",
+                    2 => "password mismatch",
+                    7 => "account already in use",
+                    19 or 0x13 => "no time left on this account",
+                    _ => "?",
+                };
+                throw new GameException($"authlogin refused (0x0A reason {reason} ({hint}))");
+            }
+            ReadCharacters(Protocol.Decode(body));
+        }
+        catch (Exception e) when (e is not GameException)
+        {
+            throw new GameException($"charlist: {e.Message}");
+        }
     }
 
     private void ReadCharacters(Packet list)
@@ -146,9 +292,14 @@ public sealed class GameClient : IDisposable
             double Dbl(string key) => row.GetValueOrDefault(key) is { } v ? (v is double d ? d : Protocol.AsLong(v) ?? 0) : 0;
             var items = row.GetValueOrDefault("Paperdoll") is List<object> worn
                 ? worn.Select(v => (int)(Protocol.AsLong(v) ?? 0)).Where(i => i > 0).ToArray() : Array.Empty<int>();
-            Characters.Add(new CharacterSlot(slot++, row.GetValueOrDefault("Name") as string ?? "", Num("Character ID"), Num("Level"),
+            long xp = Protocol.AsLong(row.GetValueOrDefault("XP")) ?? 0;
+            int level = Num("Level");
+            double pct = Dbl("Level percent");
+            if (pct > 0 && pct <= 1.0) pct *= 100;
+            else if (pct <= 0) pct = ExpCurve.Percent(level, xp);
+            Characters.Add(new CharacterSlot(slot++, row.GetValueOrDefault("Name") as string ?? "", Num("Character ID"), level,
                 Num("Class"), Num("Sex"), Num("Race"), Num("Face"), Num("Hair style"), Num("Hair color"), items, Num("Deletion time"),
-                Dbl("HP"), Dbl("Max HP"), Dbl("MP"), Dbl("Max MP"), Num("SP"), Dbl("Level percent") * 100, Num("Vitality"), Num("Karma")));
+                Dbl("HP"), Dbl("Max HP"), Dbl("MP"), Dbl("Max MP"), Protocol.AsLong(row.GetValueOrDefault("SP")) ?? 0, pct, Num("Vitality"), Num("Karma"), xp));
         }
         MaxCharacters = (int)list.Long("Max character count", 7);
         if (!list.Ok) throw new GameException($"CharacterSelectionInfo layout mismatch: {list.Error}");
@@ -217,18 +368,73 @@ public sealed class GameClient : IDisposable
     /// <summary>Select a character and enter the world; the reader thread starts and UserInfo fills World.Me.</summary>
     public void EnterWorld(int slot, int timeoutMs = 30000)
     {
+        // NetPro RequestGameStart: d slot, h0, d0, d0, d0 (19B). Opcode 0x12 is identity in the GF shuffle.
         Send(new PacketWriter(0x12).D(slot).H(0).D(0).D(0).D(0).ToArray());
-        var selected = Protocol.Decode(WaitFor(0x0B));
+        var selectedRaw = WaitFor(0x0B);
+        var selected = Protocol.Decode(selectedRaw);
         World.Me.Name = selected.Str("Name");
+        World.Me.ObjectId = (int)selected.Long("Character ID");
         World.Me.X = (int)selected.Long("Location X");
         World.Me.Y = (int)selected.Long("Location Y");
         World.Me.Z = (int)selected.Long("Location Z");
-        Send(new PacketWriter(0x11).B(new byte[104]).ToArray());
+        if (World.Me.ObjectId == 0)
+            throw new GameException("CharacterSelected charId=0 (select failed)");
+
+        // OFF GF: KeyInit AND CharacterSelected both carry the opcode-shuffle seed at the tail.
+        // After 0x0B the server re-inits its decode table; without re-applying here, encode(0x11)
+        // lands on a wrong handler (CacheD RequestDeletePet / charId 0 / account_id 0).
+        if (IsGf87)
+            MaybeReseedObfuscationFromCharacterSelected(selectedRaw);
+
+        // EnterWorld body: empty is accepted by stock OFF when CliExt=0; 104B tracert+GG via L2_ENTERWORLD_104=1.
+        var enter = new PacketWriter(0x11);
+        if (Environment.GetEnvironmentVariable("L2_ENTERWORLD_104") is "1" or "true" or "yes")
+            enter.B(new byte[104]);
+        if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+            World.DebugLog?.Invoke($"CharacterSelected len={selectedRaw.Length} id={World.Me.ObjectId} enc11=0x{_opcodeObf?.Encode(0x11) ?? 0x11:x2} enterBody={enter.ToArray().Length - 1}");
+        Send(enter.ToArray());
         _tcp.ReceiveTimeout = 0;
         _running = true;
+        string? disconnectReason = null;
+        void OnDisc(string r) => disconnectReason = r;
+        Disconnected += OnDisc;
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "l2net-reader" };
         _reader.Start();
-        if (!World.InWorld.Wait(timeoutMs)) throw new GameException("no UserInfo within 30 s after EnterWorld");
+        try
+        {
+            if (!World.InWorld.Wait(timeoutMs))
+                throw new GameException(disconnectReason is { Length: > 0 }
+                    ? $"no UserInfo after EnterWorld (disconnected: {disconnectReason})"
+                    : "no UserInfo within 30 s after EnterWorld");
+            // GF87: re-ask bag/skills in case the first S→C lists arrived before handlers were ready
+            // or were dropped on a previous layout mismatch.
+            if (IsGf87)
+            {
+                try { RequestItemList(); } catch (Exception) { }
+                try { RequestSkillList(); } catch (Exception) { }
+            }
+        }
+        finally { Disconnected -= OnDisc; }
+    }
+
+    /// <summary>Re-build the C→S opcode shuffle from CharacterSelected's trailing dword when it looks like a seed.</summary>
+    private void MaybeReseedObfuscationFromCharacterSelected(byte[] selectedRaw)
+    {
+        if (selectedRaw.Length < 5) return;
+        uint seed = BinaryPrimitives.ReadUInt32LittleEndian(selectedRaw.AsSpan(selectedRaw.Length - 4));
+        uint prev = _opcodeObf?.Seed ?? 0;
+        // Trailing 0 = stock GF padding after Class — keep KeyPacket table.
+        // Accept same-as-KeyPacket, or a wide random seed (class ids are << 0x10000).
+        bool lookLikeSeed = seed != 0 && (seed == prev || seed > 0x10000);
+        if (!lookLikeSeed)
+        {
+            if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+                World.DebugLog?.Invoke($"CharacterSelected tail=0x{seed:x8} (keep KeyPacket seed=0x{prev:x8})");
+            return;
+        }
+        _opcodeObf = new OpcodeObfuscator(seed);
+        if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+            World.DebugLog?.Invoke($"CharacterSelected reseed 0x{prev:x8}→0x{seed:x8} enc11=0x{_opcodeObf.Encode(0x11):x2}");
     }
 
     private byte[] WaitFor(int opcode, int timeoutMs = 30000)
@@ -282,20 +488,182 @@ public sealed class GameClient : IDisposable
         if (body[0] == 0x33) { try { World.OnHfAttack(body); return; } catch (Exception) { } }
         if (body[0] == 0xB6) { try { World.OnHfPetStatus(body); return; } catch (Exception) { } }
         if (body[0] == 0xB7) { try { World.OnPetDelete(body); return; } catch (Exception) { } }
-        // skill enchanting: FE 2A ExEnchantSkillInfo, FE 5E ExEnchantSkillInfoDetail, FE A7 ExEnchantSkillResult
-        if (body.Length >= 4 && body[0] == 0xFE && body[2] == 0x00 && body[1] is 0x2A or 0x5E or 0xA7) { try { World.OnEnchantSkill(body); return; } catch (Exception) { } }
-        // FE F9 ExAcquirableSkillListByClass: the skills the character can learn (the GoD skill tab); the server pushes it at login, learning and level up
-        if (body.Length >= 7 && body[0] == 0xFE && body[1] == 0xF9 && body[2] == 0x00) { try { World.OnLearnableSkills(body); return; } catch (Exception) { } }
+        // skill enchanting (414): FE 2A / FE 5E / FE A7. In GF87 FE:A7 is ExBR_GamePoint — do not decode as enchant.
+        if (body.Length >= 4 && body[0] == 0xFE && body[2] == 0x00 && body[1] is 0x2A or 0x5E)
+        { try { World.OnEnchantSkill(body); return; } catch (Exception) { } }
+        if (!IsGf87 && body.Length >= 4 && body[0] == 0xFE && body[2] == 0x00 && body[1] == 0xA7)
+        { try { World.OnEnchantSkill(body); return; } catch (Exception) { } }
+        // FE F9 ExAcquirableSkillListByClass: GoD skill tab; often absent on GF — skip hard-decode on GF87
+        if (!IsGf87 && body.Length >= 7 && body[0] == 0xFE && body[1] == 0xF9 && body[2] == 0x00) { try { World.OnLearnableSkills(body); return; } catch (Exception) { } }
         if (body[0] == 0xA6) { try { World.OnTutorial(body); return; } catch (Exception) { } }   // TutorialShowHtml: .premium and the other voiced commands' windows
         if (body[0] == 0xF3) { try { World.OnConfirmDlg(body); return; } catch (Exception e) { World.AttackLog?.Invoke($"confirm fail {e.Message} raw={Convert.ToHexString(body)}"); } }
         if (body[0] == 0x62) { try { World.OnSystemMessage(body); return; } catch (Exception e) { World.AttackLog?.Invoke($"sysmsg fail {e.Message} raw={Convert.ToHexString(body)}"); } }
+        // GF87: ItemList / InventoryUpdate / NpcHtml — try chronicle layouts before GoD schema.
+        if (IsGf87 && body[0] is 0x11 or 0x21)
+        {
+            try
+            {
+                if (GfWire.TryParseItems(body, inventoryUpdate: body[0] == 0x21) is { } parsed)
+                {
+                    GfWire.ApplyItemList(World, parsed.Rows, replace: body[0] == 0x11);
+                    int eq = parsed.Rows.Count(r => r.Equipped != 0);
+                    // Log once per session for ItemList (InventoryUpdate is frequent — never spam chat).
+                    if (body[0] == 0x11 && !_gfInvLogged)
+                    {
+                        _gfInvLogged = true;
+                        World.DebugLog?.Invoke($"GF ItemList layout={parsed.Layout} {parsed.Detail} equipped={eq}");
+                        lock (World.Sync)
+                        {
+                            World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Inventario: {parsed.Rows.Count} ítems ({eq} equipados)", "#7fc8ff"));
+                            if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                        }
+                    }
+                    else
+                        World.DebugLog?.Invoke($"GF {((body[0] == 0x11) ? "ItemList" : "InvUpd")} layout={parsed.Layout} {parsed.Detail} equipped={eq}");
+                    PacketReceived?.Invoke(new Packet { Opcode = $"0x{body[0]:X2}", Name = body[0] == 0x11 ? "ItemList" : "InventoryUpdate", Ok = true, Raw = body }, body);
+                    return;
+                }
+                // Do NOT fall through to GoD schema — partial decode clears the bag to (0/80).
+                string hex = Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 64)));
+                World.DebugLog?.Invoke($"GF ItemList/InvUpd no layout fit len={body.Length} hex={hex}");
+                try
+                {
+                    string dump = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "L2Mobile", body[0] == 0x11 ? "gf_itemlist.bin" : "gf_invupd.bin");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dump)!);
+                    File.WriteAllBytes(dump, body);
+                    World.DebugLog?.Invoke($"GF wrote {dump}");
+                }
+                catch (Exception) { }
+                if (body[0] == 0x11)
+                {
+                    lock (World.Sync)
+                    {
+                        World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] ItemList sin layout len={body.Length} — mirá packets.log", "#ff7c7c"));
+                        if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                    }
+                }
+                PacketReceived?.Invoke(new Packet { Opcode = $"0x{body[0]:X2}", Name = body[0] == 0x11 ? "ItemList" : "InventoryUpdate", Ok = false, Error = "gf layout miss", Raw = body }, body);
+                return;
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF ItemList fail {e.Message}"); }
+        }
+        if (IsGf87 && body[0] == 0x4A)
+        {
+            try
+            {
+                if (GfWire.TryParseSay2(body) is { } say)
+                {
+                    string sender = say.Sender;
+                    string text = say.Text;
+                    string color = "#b09b79";
+                    if (say.SysMsgId > 0 && text.Length == 0)
+                    {
+                        var (resolved, c) = World.FormatSystemMessage?.Invoke(say.SysMsgId, new List<object>()) ?? ($"#{say.SysMsgId}", "#b09b79");
+                        text = resolved;
+                        color = c;
+                    }
+                    lock (World.Sync)
+                    {
+                        if (say.Oid != 0 && sender.Length == 0 && World.Objects.TryGetValue(say.Oid, out var talker))
+                            sender = talker.Name;
+                        // L2OFF GM "HTML: grabner001.htm" path spam — drop always.
+                        if (!sender.Equals("HTML", StringComparison.OrdinalIgnoreCase))
+                        {
+                            World.Chat.Add(new ChatLine(DateTime.Now, say.Chat, sender, text, color));
+                            if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                        }
+                    }
+                    World.DebugLog?.Invoke($"GF Say2 type={say.Chat} from '{sender}' sm={say.SysMsgId}: {text}");
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x4A", Name = "Say2", Ok = true, Raw = body }, body);
+                    return;
+                }
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF Say2 fail {e.Message}"); }
+        }
+        // GF MagicSkillUse 0x48: hard-parse so skill FX still fire when the schema leftover-fails.
+        if (IsGf87 && body[0] == 0x48)
+        {
+            try
+            {
+                if (GfWire.TryParseMagicSkillUse(body) is { } msu)
+                {
+                    lock (World.Sync)
+                    {
+                        World.Actions.Add((msu.Caster, msu.Skill, msu.HitMs, 0, msu.Target));
+                        if (World.Objects.TryGetValue(msu.Caster, out var caster) && msu.Target != msu.Caster)
+                            caster.Target = msu.Target;
+                        if (msu.Caster == World.Me.ObjectId && msu.Reuse > 0)
+                            World.SkillReady[msu.Skill] = DateTime.Now.AddMilliseconds(msu.Reuse);
+                    }
+                    World.AttackLog?.Invoke($"{DateTime.Now:HH:mm:ss.fff} gf-msu skill={msu.Skill} caster={msu.Caster} target={msu.Target} hit={msu.HitMs}");
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x48", Name = "MagicSkillUse", Ok = true, Raw = body }, body);
+                    return;
+                }
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF MagicSkillUse fail {e.Message}"); }
+        }
+        if (IsGf87 && body[0] == 0x19)
+        {
+            try
+            {
+                if (GfWire.TryParseNpcHtml(body) is { } html)
+                {
+                    lock (World.Sync) World.Dialog = (html.NpcOid, html.Html, World.Dialog.Version + 1);
+                    World.DebugLog?.Invoke($"GF NpcHtml npc={html.NpcOid} htmlLen={html.Html.Length}");
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x19", Name = "NpcHtmlMessage", Ok = true, Raw = body }, body);
+                    return;
+                }
+                World.DebugLog?.Invoke($"GF NpcHtml no fit len={body.Length} hex={Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 48)))}");
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF NpcHtml fail {e.Message}"); }
+        }
+        if (IsGf87 && body[0] == 0x5F)
+        {
+            try
+            {
+                if (GfWire.TryParseSkillList(body) is { } skills)
+                {
+                    GfWire.ApplySkillList(World, skills);
+                    World.DebugLog?.Invoke($"GF SkillList n={skills.Count}");
+                    if (!_gfSkillLogged)
+                    {
+                        _gfSkillLogged = true;
+                        lock (World.Sync)
+                        {
+                            World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Skills: {skills.Count}", "#7fc8ff"));
+                            if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                        }
+                    }
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x5F", Name = "SkillList", Ok = true, Raw = body }, body);
+                    return;
+                }
+                World.DebugLog?.Invoke($"GF SkillList no layout len={body.Length} hex={Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 48)))}");
+                try
+                {
+                    string dump = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "L2Mobile", "gf_skilllist.bin");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dump)!);
+                    File.WriteAllBytes(dump, body);
+                }
+                catch (Exception) { }
+                lock (World.Sync)
+                {
+                    World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] SkillList sin layout len={body.Length}", "#ff7c7c"));
+                    if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                }
+                PacketReceived?.Invoke(new Packet { Opcode = "0x5F", Name = "SkillList", Ok = false, Error = "gf layout miss", Raw = body }, body);
+                return; // avoid GoD schema wiping / partial garbage
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF SkillList fail {e.Message}"); }
+        }
         if (body[0] == 0x21) World.AttackLog?.Invoke($"{DateTime.Now:HH:mm:ss.fff} invupd raw={Convert.ToHexString(body)}");
         if (body[0] is 0xA2 or 0xBF or 0xE1 && body.Length >= 7) { try { World.OnStoreMsg(body, 1); return; } catch (Exception) { } }
         if (body.Length >= 9 && body[0] == 0xFE && body[1] == 0x80 && body[2] == 0x00) { try { World.OnStoreMsg(body, 3); return; } catch (Exception) { } }
-        if (body.Length >= 15 && body[0] == 0xFE && body[1] == 0x84 && body[2] == 0x00) { try { World.OnBookmarks(body); return; } catch (Exception) { } }
+        // FE 84 bookmarks is a 414-era layout; on GF87 leave it to the schema (name-only / unknown)
+        if (!IsGf87 && body.Length >= 15 && body[0] == 0xFE && body[1] == 0x84 && body[2] == 0x00) { try { World.OnBookmarks(body); return; } catch (Exception) { } }
         if (body[0] == 0x9C && body.Length >= 9) { try { World.OnPartyRooms(body); return; } catch (Exception) { } }
         // ExAskCoupleAction (FE BB 'dd'): a couple social (dance for two...) asked of me: action, who asks
-        if (body.Length >= 11 && body[0] == 0xFE && body[1] == 0xBB && body[2] == 0x00)
+        if (!IsGf87 && body.Length >= 11 && body[0] == 0xFE && body[1] == 0xBB && body[2] == 0x00)
         {
             int action = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(3)), asker = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(7));
             lock (World.Sync) World.Invite = ($"couple:{action}:{asker}", World.Objects.TryGetValue(asker, out var who) ? who.Name : "?", World.Invite.Version + 1);
@@ -370,9 +738,34 @@ public sealed class GameClient : IDisposable
         Send(w.ToArray());
     }
 
-    public void ShopClose() => Send(new PacketWriter(0xD0).H(0x76).ToArray());
+    public void ShopClose()
+    {
+        // Classic BuyList/SellList has no Ex close; D0 76 is only for ExBuySellList (FE B7).
+        if (World.Market.ShopClassic) return;
+        Send(new PacketWriter(0xD0).H(0x76).ToArray());
+    }
+
+    /// <summary>RequestMultiSellChoose 0xB0: pick an exchange from MultiSellList (amount + empty enchant/aug/elem trailer).</summary>
+    public void MultiSellChoose(int listId, int exchangeId, long amount, int enchant = 0)
+    {
+        var w = new PacketWriter(0xB0).D(listId).D(exchangeId).Q(amount)
+            .H(enchant).D(0).D(0) // aug
+            .H(-2).H(0) // attack element none
+            .H(0).H(0).H(0).H(0).H(0).H(0); // def elements
+        Send(w.ToArray());
+    }
 
     public void UseItem(int itemObjectId) => Send(new PacketWriter(0x19).D(itemObjectId).D(0).ToArray());
+
+    /// <summary>RequestExTryToPutEnchantTargetItem D0 4C: put a weapon/armor under the open enchant scroll.</summary>
+    public void PutEnchantTarget(int itemObjectId) => Send(new PacketWriter(0xD0).H(0x4C).D(itemObjectId).ToArray());
+
+    /// <summary>RequestEnchantItem 0x5F: confirm enchant (supportOid 0 when none).</summary>
+    public void RequestEnchantItem(int itemObjectId, int supportObjectId = 0) =>
+        Send(new PacketWriter(0x5F).D(itemObjectId).D(supportObjectId).ToArray());
+
+    /// <summary>RequestExCancelEnchantItem D0 4E.</summary>
+    public void CancelItemEnchant() => Send(new PacketWriter(0xD0).H(0x4E).ToArray());
 
     /// <summary>C_ICON_ACTION: 0 sit/stand, 1 walk/run.</summary>
     public void BasicAction(int actionId, bool ctrl = false, bool shift = false) => Send(new PacketWriter(0x56).D(actionId).D(ctrl ? 1 : 0).C(shift ? 1 : 0).ToArray());
@@ -382,6 +775,8 @@ public sealed class GameClient : IDisposable
     /// <summary>RequestQuestNPCLogList (D0:7D 'd'): the monsters a quest counts kills of; the answer is ExQuestNpcLogList (FE:C5).</summary>
     /// <summary>RequestItemList (0x14): the server sends the whole bag again, ItemList and the quest items' own ExQuestItemList.</summary>
     public void RequestItemList() => Send(new PacketWriter(0x14).ToArray());
+    /// <summary>RequestSkillList (0x50): GF/CT2 refreshes SkillList after enter when the first push was missed.</summary>
+    public void RequestSkillList() => Send(new PacketWriter(0x50).ToArray());
     public void QuestNpcLog(int quest) => Send(new PacketWriter(0xD0).H(0x7D).D(quest).ToArray());
     public void DestroyQuest(int quest) => Send(new PacketWriter(0x63).D(quest).ToArray());
 
@@ -438,8 +833,23 @@ public sealed class GameClient : IDisposable
         Send(w.ToArray());
     }
 
-    /// <summary>A link of an NPC dialog: "bypass -h cmd" sends cmd, "link file" asks for another page.</summary>
+    /// <summary>NPC/HTML bypass (RequestBypassToServer 0x23): community board, dialog links, <c>-h …</c>.</summary>
     public void Bypass(string command) => Send(new PacketWriter(0x23).S(command).ToArray());
+
+    /// <summary>Official client GM //command packet (SendBypassBuildCmd 0x74 on GF/HF). Payload is the text
+    /// after <c>//</c> — e.g. <c>hide off</c>, <c>gmspeed 1</c>. Not RequestBypassToServer; not L2J <c>admin_*</c>.</summary>
+    public void SendBuildCmd(string command) => Send(new PacketWriter(0x74).S(command).ToArray());
+
+    /// <summary>Chat <c>//cmd</c> → SendBypassBuildCmd. L2OFF builder cmds (<c>hide</c>, <c>gmspeed</c>, …).
+    /// Note: L2OFF has no L2J <c>//admin</c> HTML panel; Alt+G is the PC GM UI.</summary>
+    public void AdminBypass(string slashCommand)
+    {
+        string cmd = slashCommand.Trim();
+        if (cmd.StartsWith("//")) cmd = cmd[2..].Trim();
+        if (cmd.StartsWith("admin_", StringComparison.OrdinalIgnoreCase)) cmd = cmd["admin_".Length..].Trim();
+        if (cmd.Length == 0) return;
+        SendBuildCmd(cmd);
+    }
     public void LinkHtml(string file) => Send(new PacketWriter(0x22).S(file).ToArray());
     /// <summary>The links of a tutorial window (.premium...): "link x" is TutorialLinkHtml 0x85, a command TutorialPassCmdToServer 0x86.</summary>
     public void TutorialLink(string link) => Send(new PacketWriter(0x85).D(1).S(link).ToArray());   // 414: a window type dword before the link
@@ -537,9 +947,14 @@ public sealed class GameClient : IDisposable
     public void DeleteFriend(string name) => Send(new PacketWriter(0x7A).S(name).ToArray());
     public void FriendList() => Send(new PacketWriter(0x79).ToArray());
 
-    // Mail (HF post, D0 xx): lists, read, send (no attachments, no payment), delete, take the attachments.
+    // Mail (HF/GoD post, D0 65+): on GF87 those opcodes are RequestBR_* — never send 414 mail here.
     private void Post(int sub, Action<PacketWriter>? body = null)
     {
+        if (IsGf87 && sub >= 0x65)
+        {
+            World.DebugLog?.Invoke($"GF87: blocked D0:{sub:X2} (414 mail / GF BR remap)");
+            return;
+        }
         var w = new PacketWriter(0xD0).H(sub);
         body?.Invoke(w);
         Send(w.ToArray());

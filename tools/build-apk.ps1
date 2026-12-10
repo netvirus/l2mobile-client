@@ -6,7 +6,8 @@
 # project.godot and export_presets.cfg get the version and the URL only for the export and are put back after it.
 # Does not touch the phone.
 param(
-    [Parameter(Mandatory = $true)][string]$AssetsUrl,
+    # Empty string = no AssetSync (use tools\push-assets.ps1 / push-geo.ps1 for local installs)
+    [Parameter(Mandatory = $true)][AllowEmptyString()][string]$AssetsUrl,
     [string]$Variant = 'god',
     [string]$Project = 'D:\L2-MOBILE-CLIENT\app',
     [switch]$DryRun
@@ -33,7 +34,15 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $env:JAVA_HOME = "$tools\jdk17"
 $godot = "$tools\godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe"
+# Prefer README's 35.0.1; fall back to whatever build-tools is installed (36.x / 37.x on Diego)
 $bt = "$tools\android-sdk\build-tools\35.0.1"
+if (-not (Test-Path $bt)) {
+    $btCandidate = Get-ChildItem "$tools\android-sdk\build-tools" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $btCandidate) { throw "No Android build-tools under $tools\android-sdk\build-tools" }
+    $bt = $btCandidate.FullName
+    "using build-tools $($btCandidate.Name) (35.0.1 not present)"
+}
 $apk = Join-Path $Project 'build.apk'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $presets = "$Project\export_presets.cfg"
@@ -67,9 +76,46 @@ finally {
 Select-String -Path $log -Pattern 'ERROR' | Where-Object { $_.Line -notmatch 'shutdown_adb|include_filter|exclude_filter|project icon' } | ForEach-Object Line
 if (-not (Test-Path $apk) -or (Get-Item $apk).LastWriteTime -lt $started) { throw "Export failed: $apk was not written (log: $log)" }
 
-# the same debug key as every earlier build: install -r over them works
-Copy-Item $apk $Out
-& "$bt\apksigner.bat" sign --ks "$tools\android-debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey --v4-signing-enabled false $Out
+# Godot Mono packs .a/.jar/.dex under lib/<abi>/ (Android rejects those). Strip them, but
+# preserve each entry's original ZIP method — recompressing resources.arsc breaks install
+# ("App not installed" even with Play Protect off). Resign with Godot's debug keystore so
+# updates match the already-installed cert.
+$stripped = Join-Path $env:TEMP ("l2mobile-strip-{0}.apk" -f $PID)
+$aligned = Join-Path $env:TEMP ("l2mobile-align-{0}.apk" -f $PID)
+Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
+$py = @"
+import zipfile, os, sys
+src, dst = sys.argv[1], sys.argv[2]
+removed = 0
+with zipfile.ZipFile(src, 'r') as zin, zipfile.ZipFile(dst, 'w') as zout:
+    for info in zin.infolist():
+        name = info.filename
+        if name.startswith('META-INF/'):
+            continue
+        if name.startswith('lib/') and not name.endswith('.so'):
+            removed += 1
+            continue
+        data = zin.read(name)
+        out = zipfile.ZipInfo(filename=name, date_time=info.date_time)
+        # Android requires resources.arsc STORED (method 0); keep other entries' original method.
+        out.compress_type = zipfile.ZIP_STORED if name == 'resources.arsc' else info.compress_type
+        out.external_attr = info.external_attr
+        out.create_system = info.create_system
+        out.flag_bits = info.flag_bits & ~0x8
+        zout.writestr(out, data)
+print('stripped', removed, 'non-.so lib entries')
+"@
+python -c $py $apk $stripped
+if ($LASTEXITCODE) { throw 'strip failed' }
+& "$bt\zipalign.exe" -f -p 4 $stripped $aligned
+if ($LASTEXITCODE) { throw 'zipalign failed' }
+Copy-Item $aligned $Out -Force
+Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
+# Prefer tools\android-debug.keystore: historical F:\ / releases APKs used it, so phone updates match.
+# Fall back to Godot's debug keystore only if ours is missing (same alias/pass).
+$signKs = "$tools\android-debug.keystore"
+if (-not (Test-Path $signKs)) { $signKs = Join-Path $env:APPDATA 'Godot\keystores\debug.keystore' }
+& "$bt\apksigner.bat" sign --ks $signKs --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --v4-signing-enabled false $Out
 if ($LASTEXITCODE) { throw 'apksigner sign failed' }
 & "$bt\apksigner.bat" verify $Out
 if ($LASTEXITCODE) { throw 'apksigner verify failed' }

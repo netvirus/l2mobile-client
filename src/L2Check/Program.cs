@@ -19,12 +19,13 @@ return args.FirstOrDefault() switch
     "vectors" => Checks.Vectors(args[1]),
     "capture" => Checks.Capture(args[1], args[2]),
     "live" => Checks.Live(args.Length > 1 ? int.Parse(args[1]) : 60),
+    "charlist" => Checks.CharList(),
     _ => Usage(),
 };
 
 static int Usage()
 {
-    Console.WriteLine("usage: L2Check vectors <vectors.json> | capture <capture.bin> <python.txt> | live [seconds]");
+    Console.WriteLine("usage: L2Check vectors <vectors.json> | capture <capture.bin> <python.txt> | live [seconds] | charlist");
     return 2;
 }
 
@@ -120,22 +121,45 @@ static class Checks
         return bad == 0 ? 0 : 1;
     }
 
+    public static int CharList()
+    {
+        string host = Environment.GetEnvironmentVariable("L2_HOST") ?? "135.148.136.157";
+        string protocol = Environment.GetEnvironmentVariable("L2_PROTOCOL") ?? "87";
+        string account = Environment.GetEnvironmentVariable("L2_ACCOUNT") ?? throw new InvalidOperationException("L2_ACCOUNT is not set");
+        string password = Environment.GetEnvironmentVariable("L2_PASSWORD") ?? throw new InvalidOperationException("L2_PASSWORD is not set");
+        GameClient.ConfigureProtocol(protocol);
+        Console.WriteLine($"charlist smoke host={host} protocol={GameClient.ProtocolId} cliext={GameClient.UseCliExt}");
+        LoginResult login;
+        using (var lc = new LoginClient(host))
+        {
+            login = lc.Login(account, password, gameHost: host);
+            Console.WriteLine($"auth OK uid={login.Uid} playKey={login.OneTimeKey} sid={login.LoginKey} -> {login.GameHost}:{login.GamePort}");
+        }
+        using var game = new GameClient(login.GameHost, login.GamePort, login, account);
+        game.Connect();
+        Console.WriteLine($"CHARLIST OK count={game.Characters.Count} max={game.MaxCharacters}: " +
+            string.Join(", ", game.Characters.Select(c => $"{c.Name}(lv{c.Level})")));
+        return 0;
+    }
+
     public static int Live(int seconds)
     {
         string host = Environment.GetEnvironmentVariable("L2_HOST") ?? "127.0.0.1";
         string account = Environment.GetEnvironmentVariable("L2_ACCOUNT") ?? throw new InvalidOperationException("L2_ACCOUNT is not set");
         string password = Environment.GetEnvironmentVariable("L2_PASSWORD") ?? throw new InvalidOperationException("L2_PASSWORD is not set");
         string? wanted = Environment.GetEnvironmentVariable("L2_CHAR");
+        if (Environment.GetEnvironmentVariable("L2_PROTOCOL") is { Length: > 0 } proto)
+            GameClient.ConfigureProtocol(proto);
 
         LoginResult login;
         using (var lc = new LoginClient(host))
         {
-            login = lc.Login(account, password);
+            login = lc.Login(account, password, gameHost: host);
             Console.WriteLine($"login OK, servers: {string.Join(", ", lc.Servers.Select(s => $"{s.Id} {s.Ip}:{s.Port}"))}");
         }
         using var game = new GameClient(login.GameHost == "127.0.0.1" ? host : login.GameHost, login.GamePort, login, account);
         game.Connect();
-        Console.WriteLine($"characters: {string.Join(", ", game.Characters.Select(c => $"{c.Name} (ур. {c.Level})"))}");
+        Console.WriteLine($"characters: {string.Join(", ", game.Characters.Select(c => $"{c.Name} (lv {c.Level})"))}");
         var slot = game.Characters.FirstOrDefault(c => wanted is null || string.Equals(c.Name, wanted, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException("character not found");
         var seen = new Dictionary<string, int>();

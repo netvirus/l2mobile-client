@@ -118,6 +118,14 @@ public sealed class World
         [1] = "level", [2] = "xp", [9] = "hp", [10] = "max_hp", [11] = "mp", [12] = "max_mp", [13] = "sp", [33] = "cp", [34] = "max_cp",
     };
 
+    /// <summary>Bits mapped in AbnormalFx — ignore unknown high garbage from a bad CharInfo fit.</summary>
+    private const long AbnormalVisualMask =
+        0x00000001 | 0x00000002 | 0x00000004 | 0x00000008 | 0x00000010 | 0x00000020 | 0x00000040 | 0x00000080 |
+        0x00000100 | 0x00000200 | 0x00000400 | 0x00000800 | 0x00001000 | 0x00004000 | 0x00020000 | 0x00040000 |
+        0x00080000 | 0x00200000 | 0x00400000 | 0x00800000 | 0x01000000 | 0x08000000 | 0x10000000 | 0x20000000 |
+        0x40000000 | unchecked((long)0x80000000);
+    private const long SpecialVisualMask = 0x0001 | 0x0002 | 0x0004 | 0x0100 | 0x0400;
+
     public readonly object Sync = new();
     public Me Me { get; } = new();
     public Dictionary<int, WorldObject> Objects { get; } = new();
@@ -172,6 +180,11 @@ public sealed class World
     public (int Skill, int Level, long Sp, int Chance, List<(int Item, long Count)> Items, int Version) EnchantDetail = (0, 0, 0, 0, new(), 0);
     /// <summary>ExEnchantSkillResult: the last attempt (1 succeeded).</summary>
     public (bool Ok, int Version) EnchantResult;
+
+    /// <summary>Item enchant (ChooseInventoryItem 0x7C + RequestEnchantItem): scroll item id, selected weapon oid, result.</summary>
+    public bool ItemEnchantOpen;
+    public int ItemEnchantScroll, ItemEnchantTarget, ItemEnchantVersion;
+    public (int Outcome, int Item, long Count, int Version) ItemEnchantResult;
 
     public void OnEnchantSkill(byte[] body)
     {
@@ -259,7 +272,9 @@ public sealed class World
     public byte[] QuestFlags = new byte[128];
     public bool QuestTaken(int quest) =>
         Quests.Exists(q => q.Quest == quest) || (quest >= 0 && quest / 8 < QuestFlags.Length && (QuestFlags[quest / 8] & (1 << (quest % 8))) != 0);
-    public Dictionary<int, (string Name, string Acronym, int Icon)> Macros { get; } = new();
+    /// <summary>Macro command: Type 1 skill, 3 action/chat text, 4 bar shortcut, 6 delay (ms in Id).</summary>
+    public readonly record struct MacroCmd(int Type, int Id, int Aux, string Text);
+    public Dictionary<int, (string Name, string Acronym, int Icon, List<MacroCmd> Commands)> Macros { get; } = new();
     /// <summary>Active effects (buffs, debuffs): skill, level, end time.</summary>
     public List<(int Skill, int Level, DateTime Until)> Effects { get; } = new();
     /// <summary>The last NPC dialog (NpcHtmlMessage); Version grows with every new page.</summary>
@@ -571,14 +586,15 @@ public sealed class World
         for (int i = 0; i < count && i < 10; i++)
         {
             int type = r.D();
+            // Unknown GF param types: skip one dword and keep the message (throwing dropped the whole line → "#id").
             object v = type switch
             {
                 0 or 12 => r.S(),
                 6 => r.Q(),
                 4 => (r.D(), r.D()),
                 7 => (r.D(), r.D(), r.D()),
-                1 or 2 or 3 or 5 or 8 or 9 or 10 or 11 or 13 or 15 => (object)r.D(),
-                _ => throw new System.IO.InvalidDataException($"sysmsg param type {type}"),
+                1 or 2 or 3 or 5 or 8 or 9 or 10 or 11 or 13 or 14 or 15 or 16 => (object)r.D(),
+                _ => r.Left >= 4 ? (object)r.D() : 0,
             };
             args.Add(type == 2 ? ("npc", v) : type == 3 || type == 8 ? ("item", v) : type == 4 ? ("skill", v) : type == 13 ? ("sysstring", v) : type == 9 ? ("element", v) : type == 5 ? ("castle", v) : v);
         }
@@ -687,6 +703,24 @@ public sealed class World
 
     private static int I(Dictionary<string, object> f, string key) => (int)(Protocol.AsLong(f.GetValueOrDefault(key)) ?? 0);
 
+    /// <summary>Stable GF/GoD UserInfo head: dddd X/Y/Z/Vehicle, d ObjectId, S Name. Used when the schema is !Ok.</summary>
+    private void ApplyUserInfoHead(byte[] raw)
+    {
+        if (raw.Length < 22 || raw[0] != 0x32) return;
+        try
+        {
+            var r = new PacketReader(raw, 1);
+            int x = r.D(), y = r.D(), z = r.D();
+            r.D(); // vehicle
+            int oid = r.D();
+            string name = r.S();
+            if (Me.ObjectId == 0) Me.ObjectId = oid;
+            if (string.IsNullOrEmpty(Me.Name) && name.Length > 0) Me.Name = name;
+            if (Me.X == 0 && Me.Y == 0) { Me.X = x; Me.Y = y; Me.Z = z; }
+        }
+        catch (Exception) { /* keep whatever Protocol decoded */ }
+    }
+
     /// <summary>Debug sink (watch mode on the PC): packets that failed to decode and servitor packets.</summary>
     public static Action<string>? DebugLog;
 
@@ -743,11 +777,69 @@ public sealed class World
             lock (Sync) QuestHunts[quest] = npcs;
             return;
         }
+        // GF87 classic NPC BuyList 0x07 / SellList 0x06 (Grabner etc.): not ExBuySellList FE B7
+        if (p.Raw.Length > 1 && p.Raw[0] == 0x07)
+        {
+            lock (Sync) Market.OnClassicBuyList(p.Raw, DebugLog);
+            return;
+        }
+        if (p.Raw.Length > 1 && p.Raw[0] == 0x06)
+        {
+            lock (Sync) Market.OnClassicSellList(p.Raw, DebugLog);
+            return;
+        }
         // NPC shop (ExBuySellList of this server): its own layout, read raw
         if (p.Raw.Length > 7 && p.Raw[0] == 0xFE && p.Raw[1] == 0xB7 && p.Raw[2] == 0x00)
         {
             DebugLog?.Invoke($"shop packet len={p.Raw.Length} hex={Convert.ToHexString(p.Raw, 0, Math.Min(p.Raw.Length, 120))}");
             lock (Sync) Market.OnShop(p.Raw, DebugLog);
+            return;
+        }
+        // ChooseInventoryItem 0x7C: enchant scroll (959…) — open bag pick mode
+        if (p.Name == "ChooseInventoryItem" || (p.Raw.Length >= 5 && p.Raw[0] == 0x7C))
+        {
+            int scroll = p.Ok ? I(p.Fields, "Scroll") : (p.Raw.Length >= 5 ? BitConverter.ToInt32(p.Raw, 1) : 0);
+            lock (Sync)
+            {
+                ItemEnchantScroll = scroll;
+                ItemEnchantTarget = 0;
+                ItemEnchantOpen = scroll != 0;
+                ItemEnchantVersion++;
+            }
+            DebugLog?.Invoke($"ChooseInventoryItem scroll={scroll}");
+            return;
+        }
+        // Item EnchantResult 0x87
+        if (p.Name == "EnchantResult" || (p.Raw.Length >= 5 && p.Raw[0] == 0x87 && p.Name != "ExEnchantSkillResult"))
+        {
+            try
+            {
+                var r = new PacketReader(p.Raw);
+                r.C();
+                int outcome = r.D(), item = r.Left >= 4 ? r.D() : 0;
+                long count = r.Left >= 8 ? r.Q() : 0;
+                lock (Sync)
+                {
+                    ItemEnchantResult = (outcome, item, count, ItemEnchantResult.Version + 1);
+                    ItemEnchantOpen = false;
+                    ItemEnchantTarget = 0;
+                    ItemEnchantVersion++;
+                }
+                DebugLog?.Invoke($"EnchantResult outcome={outcome} item={item} count={count}");
+            }
+            catch (Exception e) { DebugLog?.Invoke("EnchantResult " + e.Message); }
+            return;
+        }
+        // GF MultiSellList (S→C 0xD0): schema decode; open the exchange window
+        if (p.Name == "MultiSellList")
+        {
+            if (!p.Ok)
+                DebugLog?.Invoke($"MultiSellList fail {p.Error} len={p.Raw.Length}");
+            else
+            {
+                lock (Sync) Market.OnMultiSell(p);
+                DebugLog?.Invoke($"MultiSellList id={Market.MultiSellListId} entries={Market.MultiSell.Count} page={Market.MultiSellPage}");
+            }
             return;
         }
         // party windows: the members' fields come first, a tail the schema does not know must not drop the member
@@ -774,7 +866,19 @@ public sealed class World
                 lock (Sync) MailLists = ($"{p.Name}: {e.Message}", MailLists.Version + 1);
             }
         }
-        if (!p.Ok && p.Name != "Say2" && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID"))) return;
+        // GF87: allow partial decode through for the enter-world critical set. Schemas are CT2-aligned,
+        // but leftover/short still happens on server variants — dropping them leaves an empty world.
+        if (!p.Ok)
+        {
+            bool allowPartial = p.Name is "Say2" or "UserInfo" or "ItemList" or "InventoryUpdate"
+                or "SkillList" or "NpcInfo" or "CharInfo" or "ShortCutInit" or "StatusUpdate"
+                or "AbnormalStatusUpdate" or "QuestList" or "NpcHtmlMessage" or "ExNpcQuestHtmlMessage"
+                or "MagicSkillUse" or "BuyList" or "SellList" or "ChooseInventoryItem" or "EnchantResult";
+            if (!allowPartial && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID")))
+                return;
+            if (allowPartial && p.Name is not "Say2" and not "UserInfo")
+                DebugLog?.Invoke($"{p.Name} layout mismatch ({p.Error}); applying partial fields");
+        }
         var f = p.Fields;
         lock (Sync)
         {
@@ -804,6 +908,10 @@ public sealed class World
                     Me.Hp = I(f, "HP"); Me.MaxHp = I(f, "Max HP");
                     Me.Mp = I(f, "MP"); Me.MaxMp = I(f, "Max MP");
                     Me.Cp = I(f, "CP"); Me.MaxCp = I(f, "Max CP");
+                    // GF layout mismatch used to leave Max MP=0 while MP came from StatusUpdate.
+                    if (Me.MaxMp <= 0 && Me.Mp > 0) Me.MaxMp = Me.Mp;
+                    if (Me.MaxHp <= 0 && Me.Hp > 0) Me.MaxHp = Me.Hp;
+                    if (Me.MaxCp <= 0 && Me.Cp > 0) Me.MaxCp = Me.Cp;
                     Me.Sp = I(f, "SP"); Me.Xp = p.Long("XP");
                     Me.Class = I(f, "Class"); Me.Race = I(f, "Race"); Me.Sex = I(f, "Sex");
                     Me.FullRunSpeed = Math.Max(1, I(f, "Run speed") * Math.Max(0.1, p.Dbl("Move mult")));
@@ -812,6 +920,12 @@ public sealed class World
                     Me.SetPvpFlag(I(f, "PvP flag")); Me.Karma = I(f, "Karma");
                     Me.StoreType = I(f, "Private store");
                     if (Me.StoreType == 0) Me.StoreMsg = "";
+                    if (!p.Ok)
+                    {
+                        // Partial GF decode: still seed coords/name from the stable head when missing.
+                        ApplyUserInfoHead(p.Raw);
+                        DebugLog?.Invoke($"UserInfo layout mismatch ({p.Error}); entered with partial fields");
+                    }
                     InWorld.Set();
                     break;
                 case "StatusUpdate":
@@ -878,10 +992,13 @@ public sealed class World
                     o.Template = I(f, "Class");
                     o.Race = I(f, "Race"); o.Sex = I(f, "Sex"); o.BaseClass = I(f, "Base class");
                     o.Agathion = I(f, "Agathion"); o.WeaponEnchant = I(f, "Weapon enchant");
-                    o.Abnormal = Protocol.AsLong(f.GetValueOrDefault("Abnormal")) ?? 0;
+                    o.Abnormal = (Protocol.AsLong(f.GetValueOrDefault("Abnormal")) ?? 0) & AbnormalVisualMask;
                     o.Hero = f.Where(kv => kv.Key.StartsWith("Hero")).Any(kv => (Protocol.AsLong(kv.Value) ?? 0) != 0);
-                    o.Special = Protocol.AsLong(f.GetValueOrDefault("Special effect")) ?? 0;
-                    o.Team = I(f, "Team"); o.CursedLevel = I(f, "Cursed weapon");
+                    o.Special = (Protocol.AsLong(f.GetValueOrDefault("Special effect")) ?? 0) & SpecialVisualMask;
+                    o.Team = I(f, "Team");
+                    if (o.Team is < 0 or > 2) o.Team = 0;
+                    o.CursedLevel = I(f, "Cursed weapon");
+                    if (o.CursedLevel is < 0 or > 15) o.CursedLevel = 0;
                     o.Noble = I(f, "Noble") != 0;
                     o.SetPvpFlag(I(f, "PvP flag")); o.Karma = I(f, "Karma");
                     o.HairStyle = I(f, "Hair style"); o.HairColor = I(f, "Hair color"); o.Face = I(f, "Face");
@@ -1037,10 +1154,28 @@ public sealed class World
                     break;
                 case "Say2":
                 {
-                    // NetPro2 Say2: Talker OID, Chat, Talker (name), Message (system string id), Message#2 (text).
+                    // NetPro2: Talker S, Message d (sysmsg id), Message#2 S when id < 0.
                     string sender = p.Str("Talker");
-                    string text = f.ContainsKey("Message#2") ? p.Str("Message#2") : p.Str("Message");
+                    string text = f.ContainsKey("Message#2") ? p.Str("Message#2")
+                        : f.GetValueOrDefault("Message") is string ms ? ms
+                        : "";
+                    if (text.Length == 0 && Protocol.AsLong(f.GetValueOrDefault("Message")) is long smid && smid > 0)
+                    {
+                        var (resolved, color) = FormatSystemMessage?.Invoke((int)smid, new List<object>()) ?? ($"#{smid}", "#b09b79");
+                        text = resolved;
+                        if (I(f, "Talker OID") != 0 && Objects.TryGetValue(I(f, "Talker OID"), out var talker0) && sender.Length == 0) sender = talker0.Name;
+                        // L2OFF GM "HTML: path.htm" admin spam — never show in chat.
+                        if (sender.Equals("HTML", StringComparison.OrdinalIgnoreCase)) break;
+                        var sysLine = new ChatLine(DateTime.Now, I(f, "Chat"), sender, text, color);
+                        DebugLog?.Invoke($"say2 sysmsg {smid} from '{sender}': {text}");
+                        Chat.Add(sysLine);
+                        if (Chat.Count > 200) { Chat.RemoveAt(0); ChatRemoved++; }
+                        Changed?.Invoke("chat", sysLine);
+                        break;
+                    }
                     if (I(f, "Talker OID") != 0 && Objects.TryGetValue(I(f, "Talker OID"), out var talker) && sender.Length == 0) sender = talker.Name;
+                    // L2OFF GM "HTML: path.htm" admin notify spam.
+                    if (sender.Equals("HTML", StringComparison.OrdinalIgnoreCase)) break;
                     var line = new ChatLine(DateTime.Now, I(f, "Chat"), sender, text);
                     DebugLog?.Invoke($"say2 type {line.Type} from '{sender}': {text} | raw {Convert.ToHexString(p.Raw, 0, Math.Min(p.Raw.Length, 60))}");
                     Chat.Add(line);
@@ -1107,8 +1242,27 @@ public sealed class World
                     break;
                 case "MacroList":
                     foreach (var m in f.ContainsKey("Macro ID") ? new List<Dictionary<string, object>> { f } : p.FirstList())
-                        if (I(m, "Macro ID") != 0)
-                            Macros[I(m, "Macro ID")] = (m.GetValueOrDefault("Name") as string ?? "", m.GetValueOrDefault("Acronym") as string ?? "", I(m, "Icon"));
+                    {
+                        int mid = I(m, "Macro ID");
+                        if (mid == 0) continue;
+                        var cmds = new List<MacroCmd>();
+                        if (m.TryGetValue("list:cmd_cnt", out var rawCmds) && rawCmds is List<Dictionary<string, object>> cmdRows)
+                        {
+                            foreach (var c in cmdRows)
+                            {
+                                int type = I(c, "Type");
+                                cmds.Add(type switch
+                                {
+                                    1 => new MacroCmd(1, I(c, "Skill"), 0, ""),
+                                    3 => new MacroCmd(3, 0, 0, c.GetValueOrDefault("Command") as string ?? ""),
+                                    4 => new MacroCmd(4, I(c, "Tab"), I(c, "Slot"), ""),
+                                    6 => new MacroCmd(6, I(c, "Delay"), 0, ""),
+                                    _ => new MacroCmd(type, I(c, "Skill"), I(c, "Tab"), c.GetValueOrDefault("Command") as string ?? ""),
+                                });
+                            }
+                        }
+                        Macros[mid] = (m.GetValueOrDefault("Name") as string ?? "", m.GetValueOrDefault("Acronym") as string ?? "", I(m, "Icon"), cmds);
+                    }
                     break;
                 case "AbnormalStatusUpdate":
                     Effects.Clear();

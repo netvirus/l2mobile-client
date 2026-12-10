@@ -182,7 +182,7 @@ public sealed partial class CharSelectScreen : Control
 
     private void BuildWindow()
     {
-        var title = L2Ui.Label("Выбрать персонажа", 30, Colors.White, true);
+        var title = L2Ui.Label(Lang.T("Select Character"), 30, Colors.White, true);
         title.Position = new Vector2(18, 14);
         AddChild(title);
         if (_slots.Count == 0)
@@ -194,7 +194,7 @@ public sealed partial class CharSelectScreen : Control
             hello.AddThemeColorOverride("default_color", Colors.White);
             hello.AddThemeColorOverride("font_outline_color", Colors.Black);
             hello.AddThemeConstantOverride("outline_size", 6);
-            hello.Text = "[center]" + Lang.T("Добро пожаловать в мир [color=#FFDF4C]Lineage II[/color].\nНажмите кнопку [color=#FFDF4C]Создать[/color] внизу экрана, чтобы перейти к созданию персонажа.") + "[/center]";
+            hello.Text = "[center]" + Lang.T("Welcome to [color=#FFDF4C]Lineage II[/color].\nTap [color=#FFDF4C]Create[/color] at the bottom to make a character.") + "[/center]";
             AddChild(hello);
         }
         // the character's card, as in the client: name, level and class, bars, SP and reputation
@@ -229,7 +229,8 @@ public sealed partial class CharSelectScreen : Control
         _sp = L2Ui.Label("", 12, Colors.White, true);
         _rep = L2Ui.Label("", 12, Colors.White, true);
         foot.AddChild(L2Ui.Label("SP", 12, Colors.White, true)); foot.AddChild(_sp);
-        foot.AddChild(L2Ui.Label("Реп.", 12, Colors.White, true)); foot.AddChild(_rep);
+        // GF CharSelectInfo has Karma, not Fame/CP — show Karma; CP is only available in-game (UserInfo).
+        foot.AddChild(L2Ui.Label("Karma", 12, Colors.White, true)); foot.AddChild(_rep);
         panel.AddChild(foot);
         // arrows to the neighbouring characters
         Arrow("‹", -1, 0);
@@ -239,16 +240,16 @@ public sealed partial class CharSelectScreen : Control
         bottom.AnchorLeft = 0; bottom.AnchorRight = 1; bottom.AnchorTop = bottom.AnchorBottom = 1;
         bottom.OffsetTop = -56; bottom.OffsetBottom = -6;
         AddChild(bottom);
-        var login = CharCreateScreen.ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Окно логина", () => Back?.Invoke());
+        var login = CharCreateScreen.ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Login Window", () => Back?.Invoke());
         login.Position = new Vector2(12, 8); login.Size = new Vector2(150, 34);
         bottom.AddChild(login);
-        _start = CharCreateScreen.ImageButton(new Vector2(128, 46), 897, 902, 904, "Начать игру", () => { if (Selected is { } s) EnterRequested?.Invoke(s); });
+        _start = CharCreateScreen.ImageButton(new Vector2(128, 46), 897, 902, 904, "Start Game", () => { if (Selected is { } s) EnterRequested?.Invoke(s); });
         _start.AnchorLeft = _start.AnchorRight = 0.5f; _start.OffsetLeft = -110; _start.OffsetRight = 110; _start.OffsetTop = 0; _start.OffsetBottom = 46;
         bottom.AddChild(_start);
-        _delete = CharCreateScreen.ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Удалить", () => { if (Selected is { } s) DeleteRequested?.Invoke(s); });
+        _delete = CharCreateScreen.ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Delete", () => { if (Selected is { } s) DeleteRequested?.Invoke(s); });
         _delete.AnchorLeft = _delete.AnchorRight = 1; _delete.OffsetLeft = -140; _delete.OffsetRight = -12; _delete.OffsetTop = 8; _delete.OffsetBottom = 42;
         bottom.AddChild(_delete);
-        _create = CharCreateScreen.ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Создать", () => { if (_slots.Count < _max) CreateRequested?.Invoke(); });
+        _create = CharCreateScreen.ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Create", () => { if (_slots.Count < _max) CreateRequested?.Invoke(); });
         _create.AnchorLeft = _create.AnchorRight = 1; _create.OffsetLeft = -290; _create.OffsetRight = -152; _create.OffsetTop = 8; _create.OffsetBottom = 42;
         _create.Modulate = _slots.Count < _max ? Colors.White : new Color(1, 1, 1, 0.4f);
         bottom.AddChild(_create);

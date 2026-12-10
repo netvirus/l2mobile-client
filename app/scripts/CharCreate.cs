@@ -308,7 +308,7 @@ public sealed partial class CharCreateScreen : Control
     private void BuildWindow()
     {
         // title
-        var title = L2Ui.Label("Создать", 30, Colors.White, true);
+        var title = L2Ui.Label(Lang.T("Create"), 30, Colors.White, true);
         title.Position = new Vector2(18, 14);
         AddChild(title);
 
@@ -330,12 +330,12 @@ public sealed partial class CharCreateScreen : Control
             _right.AddChild(new ColorRect { Color = new Color(1, 1, 1, 0.10f), Position = new Vector2(60, r * 102 + 66), Size = new Vector2(315, 1), MouseFilter = MouseFilterEnum.Ignore });
         }
         const float Y0 = 23;
-        RowLabel(_right, "Раса", Y0);
-        RowLabel(_right, "Класс", Y0 + 102);
-        RowLabel(_right, "Пол", Y0 + 204);
-        _faceLabel = RowLabel(_right, "Лицо", Y0 + 306);
-        _hairLabel = RowLabel(_right, "Прическа", Y0 + 408);
-        _colorLabel = RowLabel(_right, "Цвет волос", Y0 + 510);
+        RowLabel(_right, Lang.T("Race"), Y0);
+        RowLabel(_right, "Class", Y0 + 102);
+        RowLabel(_right, "Sex", Y0 + 204);
+        _faceLabel = RowLabel(_right, "Face", Y0 + 306);
+        _hairLabel = RowLabel(_right, Lang.T("Hairstyle"), Y0 + 408);
+        _colorLabel = RowLabel(_right, "Hair color", Y0 + 510);
         for (int i = 0; i < 6; i++)
         {
             int race = i;
@@ -398,7 +398,7 @@ public sealed partial class CharCreateScreen : Control
         box.AnchorLeft = box.AnchorRight = 0.5f; box.AnchorTop = box.AnchorBottom = 1;
         box.OffsetLeft = -150; box.OffsetRight = 150; box.OffsetTop = -178; box.OffsetBottom = -6;
         AddChild(box);
-        var nameLabel = L2Ui.Label("Имя персонажа", 17, L2Ui.Gold, true);
+        var nameLabel = L2Ui.Label(Lang.T("Character name"), 17, L2Ui.Gold, true);
         nameLabel.HorizontalAlignment = HorizontalAlignment.Center;
         nameLabel.Position = new Vector2(0, 0); nameLabel.Size = new Vector2(300, 22);
         box.AddChild(nameLabel);
@@ -410,7 +410,7 @@ public sealed partial class CharCreateScreen : Control
             _name.AddThemeStyleboxOverride("focus", new StyleBoxTexture { Texture = n2, TextureMarginLeft = 14, TextureMarginRight = 14, TextureMarginTop = 8, TextureMarginBottom = 8 });
         _name.TextChanged += _ => ValidateName(showEmpty: false);
         box.AddChild(_name);
-        var accept = ImageButton(new Vector2(46, 19), 936, 939, 941, "Прин.", () => ValidateName(showEmpty: true));
+        var accept = ImageButton(new Vector2(46, 19), 936, 939, 941, "Check", () => ValidateName(showEmpty: true));
         accept.Position = new Vector2(226, 30);
         accept.Size = new Vector2(52, 24);
         box.AddChild(accept);
@@ -427,12 +427,12 @@ public sealed partial class CharCreateScreen : Control
         right.Position = new Vector2(183, 78);
         box.AddChild(left); box.AddChild(zoom); box.AddChild(right);
         // create / exit
-        var create = ImageButton(new Vector2(128, 46), 897, 902, 904, "Завершить создание", () => OnCreate());
+        var create = ImageButton(new Vector2(128, 46), 897, 902, 904, "Finish", () => OnCreate());
         create.Position = new Vector2(10, 118);
         create.Size = new Vector2(280, 46);
         box.AddChild(create);
         _createBg = create.GetChild<TextureRect>(0);
-        var exit = ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Выход", () => Back?.Invoke());
+        var exit = ImageButton(new Vector2(128, 32), 1057, 1061, 1064, "Exit", () => Back?.Invoke());
         exit.AnchorTop = exit.AnchorBottom = 1;
         exit.OffsetLeft = 12; exit.OffsetRight = 132; exit.OffsetTop = -44; exit.OffsetBottom = -12;
         AddChild(exit);
@@ -627,7 +627,7 @@ public sealed partial class CharCreateScreen : Control
         box.AddChild(desc);
         box.AddChild(Header(names.GetValueOrDefault(2712, "")));
         box.AddChild(Sub(names.GetValueOrDefault(2713, "")));
-        if (BasicSkills[_race].Length == 0) box.AddChild(SkillRow(null, Lang.T("Нет")));
+        if (BasicSkills[_race].Length == 0) box.AddChild(SkillRow(null, Lang.T("None")));
         else foreach (int s in BasicSkills[_race]) box.AddChild(SkillRow(s, skillNames.GetValueOrDefault(s, "")));
         box.AddChild(Sub(names.GetValueOrDefault(2714, "")));
         var grid = new GridContainer { Columns = 2, MouseFilter = MouseFilterEnum.Ignore };
@@ -685,16 +685,16 @@ public sealed partial class CharCreateScreen : Control
     /// Cyrillic letters (А-я, no Ё), 1 to 16 of them, not Latin and Cyrillic together.</summary>
     public static string? NameError(string name)
     {
-        if (name.Length == 0) return "Введите имя персонажа.";
-        if (name.Length > 16) return "Не более 16 символов.";
+        if (name.Length == 0) return "Enter a character name.";
+        if (name.Length > 16) return "At most 16 characters.";
         bool latin = false, cyrillic = false;
         foreach (char ch in name)
         {
             if (ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z') latin = true;
             else if (ch is >= 'А' and <= 'я') cyrillic = true;
-            else if (ch is not (>= '0' and <= '9')) return "Допустимы только буквы и цифры.";
+            else if (ch is not (>= '0' and <= '9')) return "Only letters and digits are allowed.";
         }
-        if (latin && cyrillic) return "Нельзя смешивать кириллицу и латиницу.";
+        if (latin && cyrillic) return "Do not mix Cyrillic and Latin letters.";
         return null;
     }
 
@@ -721,7 +721,7 @@ public sealed partial class CharCreateScreen : Control
         string name = _name.Text.Trim();
         if (!ValidateName(showEmpty: true)) return;
         var template = TemplateOf(_race, _job, _sex);
-        if (template is null) { Error("Этот персонаж недоступен."); return; }
+        if (template is null) { Error("This character is unavailable."); return; }
         CreateRequested?.Invoke(new Request(name, _race, _sex, template.Class, _hair, _color, _face, template));
     }
 
@@ -742,13 +742,13 @@ public sealed partial class CharCreateScreen : Control
     /// <summary>The server's reason of a refused creation.</summary>
     public static string ReasonText(int reason) => reason switch
     {
-        1 => "Слишком много персонажей на аккаунте.",
-        2 => "Такое имя уже занято. Выберите другое.",
-        3 => "Имя слишком длинное.",
-        4 => "Недопустимое имя персонажа.",
-        5 => "Создание персонажей сейчас закрыто.",
-        7 => "Нельзя смешивать кириллицу и латиницу.",
-        8 => "Нет свободных ячеек для персонажа.",
-        _ => "Не удалось создать персонажа.",
+        1 => "Too many characters on the account.",
+        2 => "That name is taken. Choose another.",
+        3 => "The name is too long.",
+        4 => "Invalid character name.",
+        5 => "Character creation is closed right now.",
+        7 => "Do not mix Cyrillic and Latin letters.",
+        8 => "No free character slots.",
+        _ => "Could not create the character.",
     };
 }

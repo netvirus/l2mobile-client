@@ -16,6 +16,9 @@ public sealed record MarketItem(int ObjectId, int Item, long Count, int Enchant,
 /// 3 quest, 4 adena, 5 other), unit price (refund: the price of the whole row) and the refund index.</summary>
 public sealed record ShopRow(int ObjectId, int Item, long Count, int Enchant, int Type2, long Price, int Index);
 
+/// <summary>One MultiSell exchange: products (receive) and ingredients (pay).</summary>
+public sealed record MultiSellEntry(int ExchangeId, int Enchant, List<(int Item, long Count, int Enchant)> Produced, List<(int Item, long Count, int Enchant)> Consumed);
+
 public sealed class Market
 {
     // trade
@@ -47,12 +50,47 @@ public sealed class Market
     public int Version;
 
     // NPC shop (ExBuySellList FE B7 00, sent twice: mode 0 the buy list, mode 1 my items to sell and the refund list)
-    public bool ShopOpen;
+    // GF87 classic BuyList 0x07 / SellList 0x06 also fill these (ShopClassic=true → no D0 76 close).
+    public bool ShopOpen, ShopClassic;
     public int ShopToken, ShopVersion, ShopInfoSize;
     public long ShopAdena;
     public List<ShopRow> ShopBuy { get; } = new();
     public List<ShopRow> ShopSell { get; } = new();
     public List<ShopRow> ShopRefund { get; } = new();
+
+    // MultiSellList 0xD0 (GF): list id + pages of exchanges (keep / give item rows).
+    public bool MultiSellOpen;
+    public int MultiSellListId, MultiSellPage, MultiSellLast, MultiSellVersion;
+    public List<MultiSellEntry> MultiSell { get; } = new();
+
+    /// <summary>Apply a decoded MultiSellList packet (Protocol fields).</summary>
+    public void OnMultiSell(Packet p)
+    {
+        var f = p.Fields;
+        MultiSellListId = (int)(Protocol.AsLong(f.GetValueOrDefault("List ID")) ?? 0);
+        MultiSellPage = (int)(Protocol.AsLong(f.GetValueOrDefault("Page")) ?? 0);
+        MultiSellLast = (int)(Protocol.AsLong(f.GetValueOrDefault("Last page")) ?? 0);
+        MultiSell.Clear();
+        static List<(int, long, int)> Items(Dictionary<string, object> row, string loop, string idKey)
+        {
+            var list = new List<(int, long, int)>();
+            if (row.GetValueOrDefault("list:" + loop) is not List<Dictionary<string, object>> rows) return list;
+            foreach (var r in rows)
+                list.Add((
+                    (int)(Protocol.AsLong(r.GetValueOrDefault(idKey)) ?? 0),
+                    Protocol.AsLong(r.GetValueOrDefault("Quantity")) ?? 0,
+                    (int)(Protocol.AsLong(r.GetValueOrDefault("Enchant level")) ?? 0)));
+            return list;
+        }
+        foreach (var row in p.FirstList())
+        {
+            int id = (int)(Protocol.AsLong(row.GetValueOrDefault("Exchange ID")) ?? 0);
+            int ench = (int)(Protocol.AsLong(row.GetValueOrDefault("Enchant level")) ?? 0);
+            MultiSell.Add(new MultiSellEntry(id, ench, Items(row, "produced", "Receivable"), Items(row, "consumed", "Consumable")));
+        }
+        MultiSellOpen = MultiSell.Count > 0 || MultiSellListId != 0;
+        MultiSellVersion++;
+    }
 
     /// <summary>
     /// ExBuySellList of this server (L2Server User::ShowBuySellList): 'chdQdhb' mode 0 = adena, token, count, rows (ItemInfo + Q unit
@@ -64,6 +102,7 @@ public sealed class Market
         try
         {
             int mode = D(d, 3);
+            ShopClassic = false;
             if (mode == 0)
             {
                 ShopAdena = Q(d, 7);
@@ -129,6 +168,70 @@ public sealed class Market
     }
 
     private static ShopRow ShopRowAt(byte[] d, int o, int index, long price) => new(D(d, o), D(d, o + 4), Q(d, o + 12), H(d, o + 30), H(d, o + 20), price, index);
+
+    /// <summary>GF BuyList 0x07: Q adena, d listId, h n, rows (type1 H + oid D + item D + count Q + type2 H + custom1 H
+    /// + body D + enchant H + 0 H + named H + price Q + 8× element H) = 56 B/row.</summary>
+    public void OnClassicBuyList(byte[] d, Action<string>? log = null)
+    {
+        try
+        {
+            if (d.Length < 15 || d[0] != 0x07) { log?.Invoke($"buylist: short len={d.Length}"); return; }
+            ShopAdena = Q(d, 1);
+            ShopToken = D(d, 9);
+            int n = H(d, 13) & 0xFFFF, o = 15;
+            if (n < 0 || n > 400) { log?.Invoke($"buylist: bad n={n}"); return; }
+            int rest = d.Length - o;
+            int stride = n == 0 ? 0 : rest / Math.Max(1, n);
+            // Prefer the GF 56-byte row; otherwise accept an exact equal split of the remainder.
+            if (n > 0 && o + n * 56 <= d.Length) stride = 56;
+            else if (n > 0 && (rest % n != 0 || stride < 28)) { log?.Invoke($"buylist: n={n} len={d.Length} rest={rest}"); return; }
+            ShopBuy.Clear();
+            ShopSell.Clear();
+            ShopRefund.Clear();
+            for (int i = 0; i < n; i++, o += stride)
+            {
+                int oid = D(d, o + 2), item = D(d, o + 6);
+                long count = Q(d, o + 10);
+                int type2 = H(d, o + 18), ench = H(d, o + 22);
+                // price sits after named H (offset 28) on the 56-byte GF row; on shorter rows it is the last Q/D
+                long price = stride >= 36 ? Q(d, o + 28) : (stride >= 32 ? D(d, o + stride - 4) : 0);
+                ShopBuy.Add(new ShopRow(oid, item, count, ench, type2, price, 0));
+            }
+            ShopClassic = true;
+            ShopOpen = true;
+            ShopVersion++;
+            log?.Invoke($"buylist classic token={ShopToken} n={ShopBuy.Count} adena={ShopAdena} stride={stride}");
+        }
+        catch (Exception e) { log?.Invoke("buylist: " + e.Message); }
+    }
+
+    /// <summary>GF SellList 0x06: d adena, d listId, h n, rows without element block (32 B).</summary>
+    public void OnClassicSellList(byte[] d, Action<string>? log = null)
+    {
+        try
+        {
+            if (d.Length < 11 || d[0] != 0x06) { log?.Invoke($"selllist: short len={d.Length}"); return; }
+            ShopAdena = D(d, 1);
+            ShopToken = D(d, 5);
+            int n = H(d, 9) & 0xFFFF, o = 11;
+            const int stride = 32;
+            if (n < 0 || n > 400 || o + n * stride > d.Length)
+            {
+                log?.Invoke($"selllist: n={n} len={d.Length}");
+                return;
+            }
+            ShopSell.Clear();
+            // keep ShopBuy from a prior BuyList if the merchant sent both; refund unused on classic
+            ShopRefund.Clear();
+            for (int i = 0; i < n; i++, o += stride)
+                ShopSell.Add(new ShopRow(D(d, o + 2), D(d, o + 6), D(d, o + 10), H(d, o + 20), H(d, o + 14), D(d, o + 28), 0));
+            ShopClassic = true;
+            ShopOpen = true;
+            ShopVersion++;
+            log?.Invoke($"selllist classic token={ShopToken} n={ShopSell.Count}");
+        }
+        catch (Exception e) { log?.Invoke("selllist: " + e.Message); }
+    }
 
     private static long Q(byte[] d, int o) => BitConverter.ToInt64(d, o);
     private static int D(byte[] d, int o) => BitConverter.ToInt32(d, o);

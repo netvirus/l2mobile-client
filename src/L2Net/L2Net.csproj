@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\spec\protocol414.json" LogicalName="L2Net.protocol414.json" />
+    <EmbeddedResource Include="..\..\spec\protocol87.json" LogicalName="L2Net.protocol87.json" />
     <EmbeddedResource Include="..\..\spec\npcnames.tsv" LogicalName="L2Net.npcnames.tsv" />
     <EmbeddedResource Include="..\..\spec\itemnames.tsv" LogicalName="L2Net.itemnames.tsv" />
   </ItemGroup>

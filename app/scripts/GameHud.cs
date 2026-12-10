@@ -92,7 +92,7 @@ public partial class GameView
         // the level inside the premium frame: both fill one box (29,8 26x18), the number centred in it both ways
         var levelBox = new Control { Position = new Vector2(29, 8), Size = new Vector2(26, 18), MouseFilter = Control.MouseFilterEnum.Ignore };
         _status.AddChild(levelBox);
-        _premium = new TextureRect { Texture = Assets.LoadTrimmed("sys/L2UI_CT2/Premium_mark.png"), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore, TooltipText = "Премиум аккаунт" };
+        _premium = new TextureRect { Texture = Assets.LoadTrimmed("sys/L2UI_CT2/Premium_mark.png"), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore, TooltipText = Lang.T("Premium account") };
         _premium.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         levelBox.AddChild(_premium);
         _levelLabel = L2Ui.Label("", L2Ui.Small + 1, L2Ui.Gold, true);
@@ -219,8 +219,8 @@ public partial class GameView
         // column with the community board and friends
         var menu = new (string Icon, string Window)[]
         {
-            ("Icon_DF_MenuWnd_Character", "Статус"), ("Icon_DF_MenuWnd_Inventory", "Инвентарь"), ("Icon_DF_MenuWnd_Action", "Действия"), ("Icon_DF_MenuWnd_Skill", "Умения"), ("SystemMenuWnd_df_Board", "Сообщество"),
-            ("Icon_DF_MenuWnd_Quest", "Квест"), ("Icon_DF_MenuWnd_Clan", "Клан"), ("Icon_DF_MenuWnd_Map", "Карта"), ("SystemMenuWnd_df_Friend", "Друзья"), ("Icon_DF_MenuWnd_SystemMenu", "Меню"),
+            ("Icon_DF_MenuWnd_Character", "Status"), ("Icon_DF_MenuWnd_Inventory", "Inventory"), ("Icon_DF_MenuWnd_Action", "Actions"), ("Icon_DF_MenuWnd_Skill", "Skills"), ("SystemMenuWnd_df_Board", "Community"),
+            ("Icon_DF_MenuWnd_Quest", "Quest"), ("Icon_DF_MenuWnd_Clan", "Clan"), ("Icon_DF_MenuWnd_Map", "Map"), ("SystemMenuWnd_df_Friend", "Friends"), ("Icon_DF_MenuWnd_SystemMenu", "Menu"),
         };
         for (int i = 0; i < menu.Length; i++)
         {
@@ -236,7 +236,7 @@ public partial class GameView
         var tabs = new HBoxContainer { Position = new Vector2(6, 5) };
         tabs.AddThemeConstantOverride("separation", 2);
         _chatBox.AddChild(tabs);
-        string[] tabNames = { "Все", "+Торговля", "#Группа", "@Клан", "$Альянс", "Система" };
+        string[] tabNames = { "All", "+Trade", "#Party", "@Clan", "$Alliance", "System" };
         for (int i = 0; i < tabNames.Length; i++)
         {
             int filter = i;
@@ -258,7 +258,7 @@ public partial class GameView
                 foreach (var t in _chatTabs) t.SetPressedNoSignal(t == _chatTabs[filter]);
                 _chat.Clear();
                 _chatShown = 0;
-                _chatInput.PlaceholderText = Lang.T("Сообщение") + (filter == 0 ? "" : $": {Lang.T(tabNames[filter][1..])}");
+                _chatInput.PlaceholderText = Lang.T("Message") + (filter == 0 ? "" : $": {Lang.T(tabNames[filter][1..])}");
             };
             tabs.AddChild(b);
             _chatTabs.Add(b);
@@ -273,7 +273,7 @@ public partial class GameView
         _chatBox.AddChild(_chat);
         // the input line inside the chat window (the theme's margins made it taller than 22 px, out of the window),
         // pale and see-through like the chat itself
-        _chatInput = new LineEdit { PlaceholderText = Lang.T("Сообщение"), Position = new Vector2(6, 162), Size = new Vector2(312, 28), CustomMinimumSize = new Vector2(0, 28) };
+        _chatInput = new LineEdit { PlaceholderText = Lang.T("Message"), Position = new Vector2(6, 162), Size = new Vector2(312, 28), CustomMinimumSize = new Vector2(0, 28) };
         var inputBox = new StyleBoxFlat { BgColor = new Color(1, 1, 1, 0.07f), BorderColor = new Color(1, 1, 1, 0.18f), ContentMarginLeft = 6, ContentMarginRight = 6, ContentMarginTop = 2, ContentMarginBottom = 2 };
         inputBox.SetBorderWidthAll(1);
         inputBox.SetCornerRadiusAll(2);
@@ -382,18 +382,18 @@ public partial class GameView
             }
         }
 
-        // АВТО: auto-hunt (a tap switches it, a long press opens its settings; GameHunt.cs)
+        // AUTO: auto-hunt (a tap switches it, a long press opens its settings; GameHunt.cs)
         {
             float angle = Mathf.DegToRad(150 + 4 * 32);
             var c = attackCenter + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 90;
             var ring = MakeRing(null, c, 25);
-            _huntLabel = L2Ui.Label("АВТО", L2Ui.Small, L2Ui.Text, true);
+            _huntLabel = L2Ui.Label("AUTO", L2Ui.Small, L2Ui.Text, true);
             _huntLabel.SetAnchorsPreset(Control.LayoutPreset.FullRect);
             _huntLabel.HorizontalAlignment = HorizontalAlignment.Center;
             _huntLabel.VerticalAlignment = VerticalAlignment.Center;
             ring.AddChild(_huntLabel);
             _huntGlow = MakeGlow(ring, new Color(0.2f, 1f, 0.3f));
-            _hotspots.Add(new Hotspot { View = ring, Press = () => OpenWindow("Авто-охота"), OnRelease = true });
+            _hotspots.Add(new Hotspot { View = ring, Press = () => OpenWindow("Auto-hunt"), OnRelease = true });
         }
 
         _notice = L2Ui.Label("", L2Ui.TitleFont, L2Ui.Gold, true);
@@ -425,6 +425,20 @@ public partial class GameView
             System.IO.File.AppendAllText(System.IO.Path.Combine(OS.GetUserDataDir(), "loc.log"), $"{DateTime.Now:HH:mm:ss} {_world.Me.X},{_world.Me.Y},{_world.Me.Z}\n");
             return;
         }
+        // GM //commands → SendBypassBuildCmd 0x74 (same as PC client). Not Say2, not HTML Bypass 0x23.
+        if (text.StartsWith("//"))
+        {
+            string cmd = text.Trim();
+            if (cmd.Length <= 2) return;
+            string payload = cmd[2..].Trim();
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { _client?.AdminBypass(cmd); }
+                catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); }
+            });
+            ShowNotice($"{Lang.T("Sent")} [0x74]: //{payload}");
+            return;
+        }
         // the client's prefixes pick the channel: "name text a private message, ! shout, # party, @ clan, + trade,
         // $ alliance, % hero; without one the message goes to the channel of the selected tab
         // (Say2: 0 all, 8 trade, 3 party, 4 clan, 9 alliance)
@@ -432,19 +446,36 @@ public partial class GameView
         {
             int space = text.IndexOf(' ');
             string to = space > 1 ? text[1..space] : "", body = space > 1 ? text[(space + 1)..].Trim() : "";
-            if (to.Length > 0 && body.Length > 0) Safe(() => _client!.Tell(to, body));
+            if (to.Length > 0 && body.Length > 0)
+            {
+                string tTo = to, tBody = body;
+                System.Threading.Tasks.Task.Run(() => { try { _client?.Tell(tTo, tBody); } catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); } });
+            }
             return;
         }
         int? prefixed = text[0] switch { '!' => 1, '#' => 3, '@' => 4, '+' => 8, '$' => 9, '%' => 17, _ => null };
         if (prefixed is { } type)
         {
             string body = text[1..].Trim();
-            if (body.Length > 0) Safe(() => _client!.Say(body, type));
+            if (body.Length > 0)
+            {
+                string tBody = body; int tType = type;
+                System.Threading.Tasks.Task.Run(() => { try { _client?.Say(tBody, tType); } catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); } });
+            }
             return;
         }
         int channel = _chatFilter switch { 1 => 8, 2 => 3, 3 => 4, 4 => 9, _ => 0 };
-        Safe(() => _client!.Say(text, channel));
+        // Off main thread: TcpClient.Write can block up to SendTimeout and freeze the whole UI.
+        string sendText = text;
+        int sendCh = channel;
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try { _client?.Say(sendText, sendCh); }
+            catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); }
+        });
     }
+
+    private void ShowChatSendError(string message) => ShowNotice("Chat: " + message);
 
     /// <summary>Chat types shown on the selected tab (Say2: 0 all, 1 shout, 2 tell, 3 party, 4 clan, 8 trade, 9 alliance).</summary>
     private bool ChatVisible(int type) => type == 2 || _chatFilter switch   // a private message is seen on every tab
@@ -459,7 +490,17 @@ public partial class GameView
 
     private static Dictionary<int, (string Text, string Color)>? _sysMsgs;
     private static Dictionary<int, string>? _sysMsgStrings;
-    private static readonly string[] ElementNames = { "Огонь", "Вода", "Ветер", "Земля", "Святость", "Тьма" };
+    private static readonly string[] ElementNames = { "Fire", "Water", "Wind", "Earth", "Holy", "Dark" };
+
+    /// <summary>Wire FormatSystemMessage before EnterWorld so welcome Say2 sysmsg ids resolve (not "#34").</summary>
+    static GameView() => EnsureSysMsgWiring();
+
+    /// <summary>Call from Main._Ready so the table is ready before EnterWorld packets arrive.</summary>
+    public static void EnsureSysMsgWiring()
+    {
+        World.FormatSystemMessage = SystemMessageText;
+        _ = SystemMessageText(34, new List<object>()); // force table load (welcome id)
+    }
 
     /// <summary>A system message as the client shows it: the GoD SystemMsg text (icons/sysmsg.tsv,
     /// tools/dat/export_sysmsg.py) with $s1.. replaced by the parameters - names of items, skills, NPC.</summary>
@@ -468,13 +509,42 @@ public partial class GameView
         if (_sysMsgs is null)
         {
             _sysMsgs = new();
-            string path = Assets.Localized("icons/sysmsg.tsv");
-            if (File.Exists(path))
+            void LoadSys(string path)
+            {
+                if (!File.Exists(path)) return;
                 foreach (var line in File.ReadLines(path))
                 {
                     var p = line.Split('\t');
                     if (p.Length >= 3 && int.TryParse(p[0], out int mid)) _sysMsgs[mid] = (p[1].Replace("\\n", "\n"), "#" + p[2]);
                 }
+            }
+            void LoadPacked(string resPath)
+            {
+                if (!Godot.FileAccess.FileExists(resPath)) return;
+                using var fa = Godot.FileAccess.Open(resPath, Godot.FileAccess.ModeFlags.Read);
+                if (fa is null) return;
+                foreach (var line in fa.GetAsText().Split('\n'))
+                {
+                    var p = line.TrimEnd('\r').Split('\t');
+                    if (p.Length >= 3 && int.TryParse(p[0], out int mid))
+                        _sysMsgs[mid] = (p[1].Replace("\\n", "\n"), "#" + p[2]);
+                }
+            }
+            // Prefer device assets (AssetSync / adb push). EN/ES UI must not fall back to a missing RU table.
+            string path = Assets.Localized("icons/sysmsg.tsv");
+            LoadSys(path);
+            if (_sysMsgs.Count == 0 && GameSettings.Language != "ru")
+            {
+                // Bundled in APK via export include_filter=data/* (also works after adb push to assets/icons).
+                string bundled = ProjectSettings.GlobalizePath("res://data/sysmsg.en.tsv");
+                LoadSys(bundled);
+                if (_sysMsgs.Count == 0) LoadPacked("res://data/sysmsg.en.tsv");
+            }
+            // Always merge packed EN when assets table is thin (partial push) and UI is western.
+            if (GameSettings.Language != "ru" && _sysMsgs.Count < 100)
+                LoadPacked("res://data/sysmsg.en.tsv");
+            // One-shot breadcrumb: if #34 still shows, path/count tells us the table never loaded.
+            World.DebugLog?.Invoke($"sysmsg table path={path} exists={File.Exists(path)} count={_sysMsgs.Count} assetsRoot={Assets.Root}");
         }
         string Arg(object a) => a switch
         {
@@ -622,7 +692,7 @@ public partial class GameView
                 }
         }
         if (_skillNames.TryGetValue((id, level), out var v)) return v;
-        return _skillNames.TryGetValue((id, 1), out v) ? v : ($"Умение {id}", "");
+        return _skillNames.TryGetValue((id, 1), out v) ? v : ($"Skill {id}", "");
     }
 
     /// <summary>A client button texture drawn as it is (it carries its own frame).</summary>
@@ -729,10 +799,10 @@ public partial class GameView
 
     private void BuildDeathWindow()
     {
-        var w = new L2Window("Вы погибли", new Vector2(220, 230)) { Visible = false, Position = new Vector2(CanvasW / 2 - 110, 110) };
+        var w = new L2Window("You died", new Vector2(220, 230)) { Visible = false, Position = new Vector2(CanvasW / 2 - 110, 110) };
         _hudLayer.AddChild(w);
         _deathPanel = w;
-        foreach (var (code, text) in new[] { (0, "В город"), (1, "В клан холл"), (2, "В замок"), (3, "В крепость"), (4, "В штаб"), (5, "Встать здесь") })
+        foreach (var (code, text) in new[] { (0, "To Village"), (1, "To Clan Hall"), (2, "To Castle"), (3, "To Fortress"), (4, "To Headquarters"), (5, "Fixed") })
         {
             int point = code;
             var b = L2Ui.Button(text, () => Safe(() => _client!.RestartPoint(point)), 200);
@@ -759,10 +829,73 @@ public partial class GameView
         if (sc is null) return;
         switch (sc.Type)
         {
-            case 1: Safe(() => _client!.UseItem(sc.Id)); break;
+            case 1:
+                bool enchanting;
+                lock (_world.Sync) enchanting = _world.ItemEnchantOpen;
+                if (enchanting)
+                {
+                    int oid = sc.Id;
+                    Safe(() => { _client!.PutEnchantTarget(oid); _client!.RequestEnchantItem(oid, 0); });
+                    lock (_world.Sync) { _world.ItemEnchantTarget = oid; _world.ItemEnchantVersion++; }
+                }
+                else Safe(() => _client!.UseItem(sc.Id));
+                break;
             case 2: Safe(() => _client!.UseSkill(sc.Id, _ctrlOn, TakeShift())); break;
             case 3: DoAction(sc.Id); break;
-            default: ShowNotice(Lang.T("Макросы пока выполняются только в обычном клиенте.")); break;
+            case 4: RunMacro(sc.Id); break;
+            default: ShowNotice(Lang.T("Unknown shortcut type.")); break;
+        }
+    }
+
+    /// <summary>Run a server macro (skills, //admin chat lines, bar shortcuts). Delays are skipped on mobile.</summary>
+    private void RunMacro(int macroId)
+    {
+        List<World.MacroCmd> cmds;
+        string name;
+        lock (_world.Sync)
+        {
+            if (!_world.Macros.TryGetValue(macroId, out var m))
+            {
+                ShowNotice(Lang.T("Macro not found."));
+                return;
+            }
+            name = m.Name;
+            cmds = m.Commands;
+        }
+        if (cmds.Count == 0)
+        {
+            // Fallback: macros named //hide … → BuildCmd 0x74.
+            if (name.StartsWith("//")) { Safe(() => _client!.AdminBypass(name)); ShowNotice($"{Lang.T("Sent")} [0x74]: {name}"); return; }
+            ShowNotice($"Macro «{name}»: {Lang.T("No commands in this macro.")}");
+            return;
+        }
+        foreach (var c in cmds)
+        {
+            switch (c.Type)
+            {
+                case 1:
+                    Safe(() => _client!.UseSkill(c.Id, _ctrlOn, TakeShift()));
+                    break;
+                case 3:
+                {
+                    string line = c.Text.Trim();
+                    if (line.Length == 0) break;
+                    if (line.StartsWith("//")) Safe(() => _client!.AdminBypass(line));
+                    else if (line.StartsWith("bypass", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string b = line["bypass".Length..].Trim();
+                        Safe(() => _client!.Bypass(b));
+                    }
+                    else Safe(() => _client!.Say(line));
+                    break;
+                }
+                case 4:
+                    // Tab/Slot from MacroList (schema PlusOne): treat as page + index on the 12-slot pages.
+                    UseShortcut(Math.Max(0, c.Id) * 12 + Math.Clamp(c.Aux, 0, 11));
+                    break;
+                case 6:
+                    break; // delay ignored on mobile
+            }
         }
     }
 
@@ -774,7 +907,7 @@ public partial class GameView
     /// <summary>Pages a bar row and remembers the pages of this character for the next login.</summary>
     private void TurnPage(int row, int step)
     {
-        if (GameSettings.LockBar) { ShowNotice(Lang.T("Панель умений заблокирована.")); return; }   // no page flips in a fight
+        if (GameSettings.LockBar) { ShowNotice(Lang.T("The shortcut bar is locked.")); return; }   // no page flips in a fight
         _rowPage[row] = (_rowPage[row] + step) % 10;
         if (_barOwner.Length > 0)
         {
@@ -879,13 +1012,13 @@ public partial class GameView
         else if (k.Keycode == Key.F && !k.CtrlPressed) PickUp();
         else if (k.Keycode == Key.Alt) { }
         else if (k.AltPressed && k.Keycode == Key.B) Safe(() => _client!.OpenBoard());
-        else if (k.AltPressed && k.Keycode == Key.T) OpenWindow("Статус");
-        else if (k.AltPressed && k.Keycode == Key.V || k.Keycode == Key.I && k.AltPressed) OpenWindow("Инвентарь");
-        else if (k.AltPressed && k.Keycode == Key.K) OpenWindow("Умения");
-        else if (k.AltPressed && k.Keycode == Key.C) OpenWindow("Действия");
-        else if (k.AltPressed && k.Keycode == Key.U) OpenWindow("Квест");
-        else if (k.AltPressed && k.Keycode == Key.N) OpenWindow("Клан");
-        else if (k.AltPressed && k.Keycode == Key.M) OpenWindow("Карта");
+        else if (k.AltPressed && k.Keycode == Key.T) OpenWindow("Status");
+        else if (k.AltPressed && k.Keycode == Key.V || k.Keycode == Key.I && k.AltPressed) OpenWindow("Inventory");
+        else if (k.AltPressed && k.Keycode == Key.K) OpenWindow("Skills");
+        else if (k.AltPressed && k.Keycode == Key.C) OpenWindow("Actions");
+        else if (k.AltPressed && k.Keycode == Key.U) OpenWindow("Quest");
+        else if (k.AltPressed && k.Keycode == Key.N) OpenWindow("Clan");
+        else if (k.AltPressed && k.Keycode == Key.M) OpenWindow("Map");
         else if (k.Keycode == Key.Enter) _chatInput.GrabFocus();
         else if (k.Keycode == Key.Pageup) TurnPage(0, 9);
         else if (k.Keycode == Key.Pagedown) TurnPage(0, 1);
@@ -963,7 +1096,7 @@ public partial class GameView
         GameSettings.AutoBuffs[_barOwner] = set.ToArray();
         GameSettings.MarkDirty();
         _autoBuffAt = 0;
-        ShowNotice(Lang.T(on ? "Автоматический баф включён." : "Автоматический баф выключен."));
+        ShowNotice(Lang.T(on ? "Automatic buff on." : "Automatic buff off."));
     }
 
     /// <summary>Cast twice on this one and still not seen there (another effect id, refused): half a minute off.</summary>
@@ -1054,7 +1187,7 @@ public partial class GameView
         if (!on) set.Remove(item);
         GameSettings.AutoPotions[_barOwner] = set.ToArray();
         GameSettings.MarkDirty();
-        ShowNotice(Lang.T(on ? "Автоматическое использование включено." : "Автоматическое использование выключено."));
+        ShowNotice(Lang.T(on ? "Auto use enabled." : "Auto use disabled."));
     }
 
     private double _autoPotionAt, _manaRegenUntil;
@@ -1096,7 +1229,7 @@ public partial class GameView
         if (level > 0)
         {
             var info = SkillInfo(4270, level);
-            var t = new TextureRect { Texture = SkillIcon(4270), CustomMinimumSize = new Vector2(22, 22), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = $"{info.Name} {Lang.T("Ур.")} {level}\n{info.Text}" };
+            var t = new TextureRect { Texture = SkillIcon(4270), CustomMinimumSize = new Vector2(22, 22), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = $"{info.Name} {Lang.T("Lv.")} {level}\n{info.Text}" };
             var frame = new Panel { MouseFilter = Control.MouseFilterEnum.Ignore };
             frame.SetAnchorsPreset(Control.LayoutPreset.FullRect);
             var fb = new StyleBoxFlat { DrawCenter = false, BorderColor = new Color(1f, 0.25f, 0.2f) };
@@ -1115,7 +1248,7 @@ public partial class GameView
         lock (_world.Sync) mpFull = _world.Me.MaxMp > 0 && _world.Me.Mp >= _world.Me.MaxMp;
         if (left > 0 && !mpFull)
         {
-            var t = new TextureRect { Texture = ItemIcon(728), CustomMinimumSize = new Vector2(22, 22), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = Lang.T("Восстановление MP") };
+            var t = new TextureRect { Texture = ItemIcon(728), CustomMinimumSize = new Vector2(22, 22), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = Lang.T("MP regeneration") };
             var l = L2Ui.Label($"{(int)left}", 9, Colors.White, true);
             l.SetAnchorsPreset(Control.LayoutPreset.FullRect);
             l.HorizontalAlignment = HorizontalAlignment.Right;
@@ -1136,7 +1269,7 @@ public partial class GameView
             if (!_world.Shortcuts.TryGetValue(slot, out var sc) || sc.Type != 1 || !_world.Inventory.TryGetValue(sc.Id, out var it)) { UseShortcut(slot); return; }
             if (IsManaPotion(it.Item)) { ToggleAutoPotion(it.Item); return; }
             string name = Names.Item(it.Item);
-            if (!name.Contains("Заряд") && !name.Contains("Shot", StringComparison.OrdinalIgnoreCase)) { UseShortcut(slot); return; }
+            if (!name.Contains("Charge") && !name.Contains("Shot", StringComparison.OrdinalIgnoreCase)) { UseShortcut(slot); return; }
             itemId = it.Item;
             on = !_world.AutoShots.Contains(itemId);
         }
@@ -1149,7 +1282,7 @@ public partial class GameView
             GameSettings.AutoShots[_barOwner] = set.ToArray();
             GameSettings.MarkDirty();
         }
-        ShowNotice(on ? "Автоматическое использование включено." : "Автоматическое использование выключено.");
+        ShowNotice(on ? "Auto use enabled." : "Auto use disabled.");
     }
 
     private void DoAction(int action)
@@ -1168,19 +1301,19 @@ public partial class GameView
             case 50:
             {
                 string name = TargetPlayerName();
-                if (name.Length == 0) { ShowNotice(Lang.T("Выберите члена группы.")); break; }
+                if (name.Length == 0) { ShowNotice(Lang.T("Select a party member.")); break; }
                 Safe(() => _client!.HandOverPartyLeader(name));
                 break;
             }
             case 56:
             {
                 string name = TargetPlayerName();
-                if (name.Length == 0) { ShowNotice(Lang.T("Выберите лидера группы.")); break; }
+                if (name.Length == 0) { ShowNotice(Lang.T("Select a party leader.")); break; }
                 Safe(() => _client!.InviteCommandChannel(name));
                 break;
             }
-            case 11: OpenWindow("Подбор группы"); Safe(() => _client!.ListPartyRooms(1)); break;
-            case 64: OpenWindow("Мои телепорты"); Safe(() => _client!.BookmarkList()); break;
+            case 11: OpenWindow("Party matching"); Safe(() => _client!.ListPartyRooms(1)); break;
+            case 64: OpenWindow("My teleports"); Safe(() => _client!.BookmarkList()); break;
             // everything else is the server's (sit, run, stores, socials, pet and summon orders...): CTRL / SHIFT go along
             default: Safe(() => _client!.BasicAction(action, _ctrlOn, TakeShift())); break;
         }
@@ -1196,7 +1329,7 @@ public partial class GameView
             target = _world.Me.Target;
             player = _world.Objects.TryGetValue(target, out var t) && t.Kind == ObjectKind.Player;
         }
-        if (!player) { ShowNotice(Lang.T("Выберите игрока для обмена.")); return; }
+        if (!player) { ShowNotice(Lang.T("Select a player to trade with.")); return; }
         Safe(() => _client!.RequestTrade(target));
     }
 
@@ -1205,7 +1338,7 @@ public partial class GameView
     {
         int next;
         lock (_world.Sync) next = _world.Objects.TryGetValue(_world.Me.Target, out var t) ? t.Target : 0;
-        if (next == 0) { ShowNotice(Lang.T("У цели нет цели.")); return; }
+        if (next == 0) { ShowNotice(Lang.T("Your target has no target.")); return; }
         Safe(() => _client!.Action(next));
     }
 
@@ -1219,15 +1352,15 @@ public partial class GameView
     private void InviteTarget()
     {
         string name = TargetPlayerName();
-        if (name.Length == 0) { ShowNotice(Lang.T("Выберите игрока, чтобы пригласить его в группу.")); return; }
+        if (name.Length == 0) { ShowNotice(Lang.T("Select a player to invite to the party.")); return; }
         Safe(() => _client!.InviteParty(name));
-        ShowNotice($"Приглашение отправлено: {name}");
+        ShowNotice($"{Lang.T("Invite sent")}: {name}");
     }
 
     private void OustTarget()
     {
         string name = TargetPlayerName();
-        if (name.Length == 0) { ShowNotice(Lang.T("Выберите члена группы.")); return; }
+        if (name.Length == 0) { ShowNotice(Lang.T("Select a party member.")); return; }
         Safe(() => _client!.OustParty(name));
     }
 
@@ -1276,14 +1409,14 @@ public partial class GameView
         lock (_world.Sync) c = _world.Confirm;
         if (c.Version == _confirmShown) return;
         _confirmShown = c.Version;
-        var w = new L2Window(Lang.T("Подтверждение"), new Vector2(280, 130)) { Position = new Vector2(CanvasW / 2 - 140, 150) };
+        var w = new L2Window(Lang.T("Confirmation"), new Vector2(280, 130)) { Position = new Vector2(CanvasW / 2 - 140, 150) };
         _hudLayer.AddChild(w);
         w.Body.AddChild(L2Ui.Label(c.Text, L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(260, 0); }));
         var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         w.Body.AddChild(row);
         void Answer(bool yes) { Safe(() => _client!.AnswerConfirm(c.Message, yes, c.Requester)); w.QueueFree(); }
-        row.AddChild(L2Ui.Button("Принять", () => Answer(true), 100));
-        row.AddChild(L2Ui.Button("Отказать", () => Answer(false), 100));
+        row.AddChild(L2Ui.Button(Lang.T("Accept"), () => Answer(true), 100));
+        row.AddChild(L2Ui.Button(Lang.T("Decline"), () => Answer(false), 100));
         InviteTimer(w, () => Answer(false), c.TimeMs > 0 ? Math.Min(c.TimeMs / 1000.0, 60) : 15);
     }
 
@@ -1293,7 +1426,7 @@ public partial class GameView
         lock (_world.Sync) invite = _world.PartyInvite;
         if (invite.Version == _inviteShown) return;
         _inviteShown = invite.Version;
-        var w = new L2Window("Группа", new Vector2(260, 132)) { Position = new Vector2(CanvasW / 2 - 130, 150) };
+        var w = new L2Window("Party", new Vector2(260, 132)) { Position = new Vector2(CanvasW / 2 - 130, 150) };
         _hudLayer.AddChild(w);
         // as in the client: the question waits 15 seconds, then counts as declined
         var timer = L2Ui.Gauge("hp", 240, 6);
@@ -1308,11 +1441,11 @@ public partial class GameView
             if (left <= 0 && !answered) { answered = true; Safe(() => _client!.AnswerParty(false)); w.QueueFree(); }
         };
         w.AddChild(tick);
-        w.Body.AddChild(L2Ui.Label($"{invite.From} приглашает вас в группу.", L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(240, 0); }));
+        w.Body.AddChild(L2Ui.Label($"{invite.From} {Lang.T("invites you to the party.")}", L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(240, 0); }));
         var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         w.Body.AddChild(row);
-        row.AddChild(L2Ui.Button("Принять", () => { answered = true; Safe(() => _client!.AnswerParty(true)); w.QueueFree(); }, 100));
-        row.AddChild(L2Ui.Button("Отказать", () => { answered = true; Safe(() => _client!.AnswerParty(false)); w.QueueFree(); }, 100));
+        row.AddChild(L2Ui.Button(Lang.T("Accept"), () => { answered = true; Safe(() => _client!.AnswerParty(true)); w.QueueFree(); }, 100));
+        row.AddChild(L2Ui.Button(Lang.T("Decline"), () => { answered = true; Safe(() => _client!.AnswerParty(false)); w.QueueFree(); }, 100));
         w.Body.AddChild(timer);
     }
 
@@ -1331,20 +1464,20 @@ public partial class GameView
             var parts = invite.Kind.Split(':');
             int act = int.Parse(parts[1]), asker = int.Parse(parts[2]);
             string actName = LoadTable("actions.tsv", 1).GetValueOrDefault(act, act.ToString());
-            var cw = new L2Window(Lang.T("Действия"), new Vector2(260, 120)) { Position = new Vector2(CanvasW / 2 - 130, 170) };
+            var cw = new L2Window(Lang.T("Actions"), new Vector2(260, 120)) { Position = new Vector2(CanvasW / 2 - 130, 170) };
             _hudLayer.AddChild(cw);
-            cw.Body.AddChild(L2Ui.Label($"{invite.From} {Lang.T("предлагает")}: {actName}", L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(240, 0); }));
+            cw.Body.AddChild(L2Ui.Label($"{invite.From} {Lang.T("offers")}: {actName}", L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(240, 0); }));
             var crow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
             cw.Body.AddChild(crow);
-            crow.AddChild(L2Ui.Button("Принять", () => { Safe(() => _client!.AnswerCouple(act, true, asker)); cw.QueueFree(); }, 100));
-            crow.AddChild(L2Ui.Button("Отказать", () => { Safe(() => _client!.AnswerCouple(act, false, asker)); cw.QueueFree(); }, 100));
+            crow.AddChild(L2Ui.Button(Lang.T("Accept"), () => { Safe(() => _client!.AnswerCouple(act, true, asker)); cw.QueueFree(); }, 100));
+            crow.AddChild(L2Ui.Button(Lang.T("Decline"), () => { Safe(() => _client!.AnswerCouple(act, false, asker)); cw.QueueFree(); }, 100));
             InviteTimer(cw, () => Safe(() => _client!.AnswerCouple(act, false, asker)));
             return;
         }
         bool friend = invite.Kind == "friend", trade = invite.Kind == "trade";
-        var w = new L2Window(friend ? "Друзья" : trade ? "Обмен" : "Клан", new Vector2(260, 120)) { Position = new Vector2(CanvasW / 2 - 130, 170) };
+        var w = new L2Window(friend ? "Friends" : trade ? "Trade" : "Clan", new Vector2(260, 120)) { Position = new Vector2(CanvasW / 2 - 130, 170) };
         _hudLayer.AddChild(w);
-        string text = friend ? $"{invite.From} {Lang.T("предлагает дружбу.")}" : trade ? $"{invite.From} {Lang.T("предлагает обмен.")}" : $"{Lang.T("Приглашение в клан")} {invite.From}.";
+        string text = friend ? $"{invite.From} {Lang.T("offers friendship.")}" : trade ? $"{invite.From} {Lang.T("offers a trade.")}" : $"{Lang.T("Invitation to the clan")} {invite.From}.";
         w.Body.AddChild(L2Ui.Label(text, L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(240, 0); }));
         var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         w.Body.AddChild(row);
@@ -1353,8 +1486,8 @@ public partial class GameView
             Safe(() => { if (friend) _client!.AnswerFriend(yes); else if (trade) _client!.AnswerTrade(yes); else _client!.AnswerPledge(yes); });
             w.QueueFree();
         }
-        row.AddChild(L2Ui.Button("Принять", () => Answer(true), 100));
-        row.AddChild(L2Ui.Button("Отказать", () => Answer(false), 100));
+        row.AddChild(L2Ui.Button(Lang.T("Accept"), () => Answer(true), 100));
+        row.AddChild(L2Ui.Button(Lang.T("Decline"), () => Answer(false), 100));
         InviteTimer(w, () => Answer(false));
     }
 
@@ -1396,7 +1529,7 @@ public partial class GameView
     /// none); the flag opens the details (HP numbers, kind, level, title).</summary>
     private void UpdateTargetWindow(WorldObject t)
     {
-        _targetLabel.Text = (string.IsNullOrEmpty(t.Name) ? $"NPC {t.Template}" : t.Name) + (t.Level > 0 ? $"  {Lang.T("Ур.")} {t.Level}" : "");
+        _targetLabel.Text = (string.IsNullOrEmpty(t.Name) ? $"NPC {t.Template}" : t.Name) + (t.Level > 0 ? $"  {Lang.T("Lv.")} {t.Level}" : "");
         bool fight = t.Kind == ObjectKind.Player || (t.Kind == ObjectKind.Npc && t.Attackable);
         _targetLabel.AddThemeColorOverride("font_color", t.Kind == ObjectKind.Npc && t.Attackable ? ConColor(t.Level, (int)_world.Me.Level) : L2Ui.Text);
         _targetHp.Visible = fight;
@@ -1406,7 +1539,7 @@ public partial class GameView
         if (fight) SetBar(_targetHp, t.Hp, t.MaxHp);
         if (_targetInfo.Visible)
         {
-            string kind = t.Kind == ObjectKind.Player ? Lang.T("Игрок") : Lang.T("Монстр");
+            string kind = t.Kind == ObjectKind.Player ? Lang.T("Me") : Lang.T("Monster");
             // the server sends other creatures' HP as a part of 10 000 000 (HF GetHPToShow): a percentage then
             string hp = t.MaxHp <= 0 ? "HP ?" : t.MaxHp == 10000000 ? $"HP {100.0 * t.Hp / t.MaxHp:0.#}%" : $"HP {t.Hp} / {t.MaxHp} ({100.0 * t.Hp / t.MaxHp:0}%)";
             _targetInfo.Text = kind + "\n" + hp + (t.Title.Length > 0 ? "\n<" + t.Title + ">" : "");
@@ -1499,7 +1632,7 @@ public partial class GameView
     {
         UpdateQuestRadar(me);
         _levelLabel.Text = me.Level.ToString();
-        _nameLabel.Text = me.Name + (me.Dead ? "  (мёртв)" : "");
+        _nameLabel.Text = me.Name + (me.Dead ? "  (dead)" : "");
         L2Ui.SetGauge(_cp, me.Cp, me.MaxCp);
         L2Ui.SetGauge(_hp, me.Hp, me.MaxHp);
         L2Ui.SetGauge(_mp, me.Mp, me.MaxMp);
@@ -1573,7 +1706,7 @@ public partial class GameView
                 if (left < 60 * 60 * 24) _effectIcons.Add((t, e.Until));
                 if (left < 60 * 60 * 24)
                 {
-                    var l = L2Ui.Label(left >= 60 ? $"{(int)(left / 60)}м" : $"{(int)left}", 9, debuff ? new Color(1f, 0.85f, 0.8f) : Colors.White, true);
+                    var l = L2Ui.Label(left >= 60 ? $"{(int)(left / 60)}m" : $"{(int)left}", 9, debuff ? new Color(1f, 0.85f, 0.8f) : Colors.White, true);
                     l.SetAnchorsPreset(Control.LayoutPreset.FullRect);
                     l.HorizontalAlignment = HorizontalAlignment.Right;
                     l.VerticalAlignment = VerticalAlignment.Bottom;
@@ -2016,7 +2149,7 @@ public partial class Minimap : Control
         Place = town?.Name ?? "";
         // zoomed far out: the client's world map with the names of the towns, castles and hunting grounds (WorldMap1-9 of the client
         // stitched: assets/map/world_ru|en.jpg; one pixel is 201.2 world units, its corner is the world point -327680, -262144)
-        if (Units >= 24000 && Assets.LoadTexture($"map/world_{(GameSettings.Language == "en" ? "en" : "ru")}.jpg") is { } worldTex)
+        if (Units >= 24000 && Assets.LoadTexture($"map/world_{(GameSettings.Language != "ru" ? "en" : "ru")}.jpg") is { } worldTex)
             town = (Place, worldTex, -327680.0, -262144.0, 201.2);
         if (town is { } t)
         {

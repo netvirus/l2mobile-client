@@ -5,12 +5,12 @@ public static class GameSettings
 {
     private const string Path = "user://game.cfg";
 
-    // Видео
-    public static int TerrainRange = OS.GetName() == "Android" ? 1 : 2;        // 0 близко .. 3 очень далеко
+    // Video
+    public static int TerrainRange = OS.GetName() == "Android" ? 1 : 2;        // 0 close .. 3 very far
     public static int ObjectRange = 2;
     public static bool Shadows;
     public static bool DayNight = true, Weather = true;
-    public static int FpsLimit = 1;            // 0 = 30, 1 = 60, 2 = без ограничения
+    public static int FpsLimit = 1;            // 0 = 30, 1 = 60, 2 = uncapped
     public static int RenderScale = 2;         // 0 = 60 %, 1 = 75 %, 2 = 100 %
     // Quality profile: 0 low, 1 medium, 2 high. Picking one sets the options below and the ones above; each stays adjustable.
     public static int Quality = 2;
@@ -43,16 +43,16 @@ public static class GameSettings
                 break;
         }
     }
-    // Звук/Система
+    // Sound/System
     public static bool TransparentUi = true;
     public static bool HideDrops;
-    // Игра
+    // Game
     public static bool NameMe = true, NameMonsters = true, NameNpcs = true, NamePlayers = true;
-    // Управление
+    // Controls
     public static float JoystickSize = 1f;
     public static float CameraSpeed = 1f;
     public static bool LockBar;
-    // Звук: громкость музыки, звуков, голосов NPC, обучения (0..1) и общее отключение
+    // Sound: music / SFX / NPC voice / tutorial volume (0..1) and master mute
     public static float VolMusic = 0.7f, VolSfx = 0.8f, VolVoice = 0.8f, VolTutorial = 0.8f;
     public static bool Mute;
     // Remembered between sessions: camera, shortcut bar pages per character, window positions
@@ -67,8 +67,8 @@ public static class GameSettings
     public static readonly System.Collections.Generic.Dictionary<string, int[]> AutoPotions = new();
     /// <summary>Automatic re-buffing also works while I am in a fight (off: only out of combat).</summary>
     public static bool AutoBuffInCombat = true;
-    public static string Language = "ru";
-    // Авто-охота
+    public static string Language = "es";
+    // Auto-hunt
     public static int HuntRange = 1, HuntLevelDiff = 10, HuntPotion = 50;
     public static bool HuntPickup = true, HuntReturn = true, HuntSkills = true, HuntSkipEngaged;
     /// <summary>Attack skills the player switched off for the hunt, per character.</summary>
@@ -124,6 +124,7 @@ public static class GameSettings
         VolTutorial = (float)c.GetValue("sound", "tutorial", VolTutorial).AsDouble();
         Mute = c.GetValue("sound", "mute", Mute).AsBool();
         Language = c.GetValue("game", "language", Language).AsString();
+        if (Language == "ru") Language = "en"; // legacy Russian UI → English
         CameraDistance = (float)c.GetValue("camera", "distance", CameraDistance).AsDouble();
         CameraPitch = (float)c.GetValue("camera", "pitch", CameraPitch).AsDouble();
         if (c.HasSection("bar"))
