@@ -481,7 +481,22 @@ public partial class GameView
             string path = Assets.Localized("icons/sysmsg.tsv");
             LoadSys(path);
             if (_sysMsgs.Count == 0 && GameSettings.Language == "en")
-                LoadSys(ProjectSettings.GlobalizePath("res://data/sysmsg.en.tsv"));
+            {
+                // Bundled in APK via export include_filter=data/* (also works after adb push to assets/icons).
+                string bundled = ProjectSettings.GlobalizePath("res://data/sysmsg.en.tsv");
+                LoadSys(bundled);
+                if (_sysMsgs.Count == 0 && Godot.FileAccess.FileExists("res://data/sysmsg.en.tsv"))
+                {
+                    using var fa = Godot.FileAccess.Open("res://data/sysmsg.en.tsv", Godot.FileAccess.ModeFlags.Read);
+                    if (fa is not null)
+                        foreach (var line in fa.GetAsText().Split('\n'))
+                        {
+                            var p = line.TrimEnd('\r').Split('\t');
+                            if (p.Length >= 3 && int.TryParse(p[0], out int mid))
+                                _sysMsgs[mid] = (p[1].Replace("\\n", "\n"), "#" + p[2]);
+                        }
+                }
+            }
         }
         string Arg(object a) => a switch
         {
