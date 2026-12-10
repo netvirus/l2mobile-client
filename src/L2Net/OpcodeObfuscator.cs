@@ -33,8 +33,10 @@ public sealed class OpcodeObfuscator
             return;
         }
 
+        // NetPro / official GF: these primary opcodes stay identity after the shuffle.
+        // Missing 0x11 made EnterWorld land on DummyPacket (e.g. C[165]) and desync sizes.
         if (protect is null || protect.Length == 0)
-            protect = new[] { 18, 177 }; // CharacterSelect 0x12 + protected id (classic)
+            protect = new[] { 0x11, 0x12, 0xB1, 0xD0 }; // EnterWorld, CharacterSelect, NetPing, Ex
 
         _decode1 = Identity(size1);
         _decode2 = Identity(size2);

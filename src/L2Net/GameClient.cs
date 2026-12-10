@@ -366,6 +366,7 @@ public sealed class GameClient : IDisposable
         World.Me.X = (int)selected.Long("Location X");
         World.Me.Y = (int)selected.Long("Location Y");
         World.Me.Z = (int)selected.Long("Location Z");
+        // GF RequestEnterWorld: 5×IPv4 tracert + 4×d GG + b[64] GG + d GG (104 bytes). Zeros are accepted by stock L2Server.
         Send(new PacketWriter(0x11).B(new byte[104]).ToArray());
         _tcp.ReceiveTimeout = 0;
         _running = true;
