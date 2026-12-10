@@ -76,30 +76,40 @@ finally {
 Select-String -Path $log -Pattern 'ERROR' | Where-Object { $_.Line -notmatch 'shutdown_adb|include_filter|exclude_filter|project icon' } | ForEach-Object Line
 if (-not (Test-Path $apk) -or (Get-Item $apk).LastWriteTime -lt $started) { throw "Export failed: $apk was not written (log: $log)" }
 
-# Godot Mono one-click export packs .a/.jar/.dex under lib/<abi>/; Android then rejects the APK as invalid.
-# Keep only real .so natives, drop META-INF (resign), zipalign, then sign with the shared debug key.
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+# Godot Mono packs .a/.jar/.dex under lib/<abi>/ (Android rejects those). Strip them, but
+# preserve each entry's original ZIP method — recompressing resources.arsc breaks install
+# ("App not installed" even with Play Protect off). Resign with Godot's debug keystore so
+# updates match the already-installed cert.
 $stripped = Join-Path $env:TEMP ("l2mobile-strip-{0}.apk" -f $PID)
 $aligned = Join-Path $env:TEMP ("l2mobile-align-{0}.apk" -f $PID)
 Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
-$zin = [IO.Compression.ZipFile]::OpenRead($apk)
-$zoutFs = [IO.File]::Open($stripped, [IO.FileMode]::Create)
-$zout = New-Object IO.Compression.ZipArchive($zoutFs, [IO.Compression.ZipArchiveMode]::Create)
-$removed = 0
-foreach ($e in $zin.Entries) {
-    if ($e.FullName -like 'META-INF/*') { continue }
-    if ($e.FullName -like 'lib/*' -and $e.FullName -notmatch '\.so$') { $removed++; continue }
-    $ne = $zout.CreateEntry($e.FullName, [IO.Compression.CompressionLevel]::Optimal)
-    $es = $e.Open(); $ns = $ne.Open(); $es.CopyTo($ns); $ns.Dispose(); $es.Dispose()
-}
-$zout.Dispose(); $zoutFs.Dispose(); $zin.Dispose()
-"stripped $removed non-.so lib entries"
+$py = @"
+import zipfile, os, sys
+src, dst = sys.argv[1], sys.argv[2]
+removed = 0
+with zipfile.ZipFile(src, 'r') as zin, zipfile.ZipFile(dst, 'w') as zout:
+    for info in zin.infolist():
+        name = info.filename
+        if name.startswith('META-INF/'):
+            continue
+        if name.startswith('lib/') and not name.endswith('.so'):
+            removed += 1
+            continue
+        data = zin.read(name)
+        out = zipfile.ZipInfo(filename=name, date_time=info.date_time)
+        out.compress_type = info.compress_type
+        out.external_attr = info.external_attr
+        out.create_system = info.create_system
+        out.flag_bits = info.flag_bits & ~0x8
+        zout.writestr(out, data)
+print('stripped', removed, 'non-.so lib entries')
+"@
+python -c $py $apk $stripped
+if ($LASTEXITCODE) { throw 'strip failed' }
 & "$bt\zipalign.exe" -f -p 4 $stripped $aligned
 if ($LASTEXITCODE) { throw 'zipalign failed' }
 Copy-Item $aligned $Out -Force
 Remove-Item $stripped, $aligned -Force -ErrorAction SilentlyContinue
-# Same keystore Godot uses for debug exports — required to update over an already-installed APK.
 $godotKs = Join-Path $env:APPDATA 'Godot\keystores\debug.keystore'
 if (-not (Test-Path $godotKs)) { $godotKs = "$tools\android-debug.keystore" }
 & "$bt\apksigner.bat" sign --ks $godotKs --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --v4-signing-enabled false $Out
