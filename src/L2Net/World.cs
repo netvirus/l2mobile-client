@@ -798,7 +798,7 @@ public sealed class World
         {
             bool allowPartial = p.Name is "Say2" or "UserInfo" or "ItemList" or "InventoryUpdate"
                 or "SkillList" or "NpcInfo" or "CharInfo" or "ShortCutInit" or "StatusUpdate"
-                or "AbnormalStatusUpdate" or "QuestList";
+                or "AbnormalStatusUpdate" or "QuestList" or "NpcHtmlMessage" or "ExNpcQuestHtmlMessage";
             if (!allowPartial && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID")))
                 return;
             if (allowPartial && p.Name is not "Say2" and not "UserInfo")
