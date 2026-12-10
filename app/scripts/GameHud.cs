@@ -492,6 +492,16 @@ public partial class GameView
     private static Dictionary<int, string>? _sysMsgStrings;
     private static readonly string[] ElementNames = { "Fire", "Water", "Wind", "Earth", "Holy", "Dark" };
 
+    /// <summary>Wire FormatSystemMessage before EnterWorld so welcome Say2 sysmsg ids resolve (not "#34").</summary>
+    static GameView() => EnsureSysMsgWiring();
+
+    /// <summary>Call from Main._Ready so the table is ready before EnterWorld packets arrive.</summary>
+    public static void EnsureSysMsgWiring()
+    {
+        World.FormatSystemMessage = SystemMessageText;
+        _ = SystemMessageText(34, new List<object>()); // force table load (welcome id)
+    }
+
     /// <summary>A system message as the client shows it: the GoD SystemMsg text (icons/sysmsg.tsv,
     /// tools/dat/export_sysmsg.py) with $s1.. replaced by the parameters - names of items, skills, NPC.</summary>
     private static (string Text, string Color) SystemMessageText(int id, List<object> args)
@@ -508,7 +518,19 @@ public partial class GameView
                     if (p.Length >= 3 && int.TryParse(p[0], out int mid)) _sysMsgs[mid] = (p[1].Replace("\\n", "\n"), "#" + p[2]);
                 }
             }
-            // Prefer device assets (AssetSync / adb push). EN UI must not fall back to the RU sysmsg.tsv.
+            void LoadPacked(string resPath)
+            {
+                if (!Godot.FileAccess.FileExists(resPath)) return;
+                using var fa = Godot.FileAccess.Open(resPath, Godot.FileAccess.ModeFlags.Read);
+                if (fa is null) return;
+                foreach (var line in fa.GetAsText().Split('\n'))
+                {
+                    var p = line.TrimEnd('\r').Split('\t');
+                    if (p.Length >= 3 && int.TryParse(p[0], out int mid))
+                        _sysMsgs[mid] = (p[1].Replace("\\n", "\n"), "#" + p[2]);
+                }
+            }
+            // Prefer device assets (AssetSync / adb push). EN/ES UI must not fall back to a missing RU table.
             string path = Assets.Localized("icons/sysmsg.tsv");
             LoadSys(path);
             if (_sysMsgs.Count == 0 && GameSettings.Language != "ru")
@@ -516,18 +538,11 @@ public partial class GameView
                 // Bundled in APK via export include_filter=data/* (also works after adb push to assets/icons).
                 string bundled = ProjectSettings.GlobalizePath("res://data/sysmsg.en.tsv");
                 LoadSys(bundled);
-                if (_sysMsgs.Count == 0 && Godot.FileAccess.FileExists("res://data/sysmsg.en.tsv"))
-                {
-                    using var fa = Godot.FileAccess.Open("res://data/sysmsg.en.tsv", Godot.FileAccess.ModeFlags.Read);
-                    if (fa is not null)
-                        foreach (var line in fa.GetAsText().Split('\n'))
-                        {
-                            var p = line.TrimEnd('\r').Split('\t');
-                            if (p.Length >= 3 && int.TryParse(p[0], out int mid))
-                                _sysMsgs[mid] = (p[1].Replace("\\n", "\n"), "#" + p[2]);
-                        }
-                }
+                if (_sysMsgs.Count == 0) LoadPacked("res://data/sysmsg.en.tsv");
             }
+            // Always merge packed EN when assets table is thin (partial push) and UI is western.
+            if (GameSettings.Language != "ru" && _sysMsgs.Count < 100)
+                LoadPacked("res://data/sysmsg.en.tsv");
             // One-shot breadcrumb: if #34 still shows, path/count tells us the table never loaded.
             World.DebugLog?.Invoke($"sysmsg table path={path} exists={File.Exists(path)} count={_sysMsgs.Count} assetsRoot={Assets.Root}");
         }
@@ -814,7 +829,17 @@ public partial class GameView
         if (sc is null) return;
         switch (sc.Type)
         {
-            case 1: Safe(() => _client!.UseItem(sc.Id)); break;
+            case 1:
+                bool enchanting;
+                lock (_world.Sync) enchanting = _world.ItemEnchantOpen;
+                if (enchanting)
+                {
+                    int oid = sc.Id;
+                    Safe(() => { _client!.PutEnchantTarget(oid); _client!.RequestEnchantItem(oid, 0); });
+                    lock (_world.Sync) { _world.ItemEnchantTarget = oid; _world.ItemEnchantVersion++; }
+                }
+                else Safe(() => _client!.UseItem(sc.Id));
+                break;
             case 2: Safe(() => _client!.UseSkill(sc.Id, _ctrlOn, TakeShift())); break;
             case 3: DoAction(sc.Id); break;
             case 4: RunMacro(sc.Id); break;

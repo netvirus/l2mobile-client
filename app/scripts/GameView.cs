@@ -803,6 +803,7 @@ public partial class GameView : Node3D
         UpdateMarket();
         UpdateShop();
         UpdateMultiSell();
+        UpdateItemEnchant();
         if (Engine.GetFramesDrawn() % 30 == 0) UpdateSky();
         PlayActions();
         UpdateKeyboard(delta);

@@ -158,8 +158,9 @@ public static class GfWire
 
     /// <summary>Say2 0x4A. NetPro uses Talker S + Message d (sysmsg id; S only when id &lt; 0).
     /// Vanganth L2OFF GM HTML notify often uses classic oid+type+S name+S text (no sysmsg dword) —
-    /// schema then leaves Talker="HTML" and empty text. Try classic first when it fits exactly.</summary>
-    public static (int Oid, int Chat, string Sender, string Text)? TryParseSay2(byte[] body)
+    /// schema then leaves Talker="HTML" and empty text. Try classic first when it fits exactly.
+    /// SysMsgId &gt; 0 means resolve via FormatSystemMessage (do not show raw #id).</summary>
+    public static (int Oid, int Chat, string Sender, string Text, int SysMsgId)? TryParseSay2(byte[] body)
     {
         if (body.Length < 9 || body[0] != 0x4A) return null;
         // 1) Classic OFF: c, d oid, d chat, S talker, S message — exact consume.
@@ -170,7 +171,7 @@ public static class GfWire
             int oid = r.D(), chat = r.D();
             string sender = r.S(), text = r.S();
             if (r.Left == 0 && (sender.Length > 0 || text.Length > 0))
-                return (oid, chat, sender, text);
+                return (oid, chat, sender, text, 0);
         }
         catch (Exception) { }
         // 2) NetPro: c, d oid, d chat, S talker, d sm [, S message if sm < 0]
@@ -182,12 +183,41 @@ public static class GfWire
             string sender = r.S();
             int sm = r.D();
             string text = sm < 0 && r.Left >= 2 ? r.S() : "";
-            // leftover ok for ferry/extra; prefer having a real message string
-            if (text.Length > 0 || sender.Length > 0)
-                return (oid, chat, sender, text);
+            int sysId = sm > 0 ? sm : 0;
+            if (text.Length > 0 || sender.Length > 0 || sysId > 0)
+                return (oid, chat, sender, text, sysId);
         }
         catch (Exception) { }
         return null;
+    }
+
+    /// <summary>MagicSkillUse 0x48 (GF/NetPro): fixed head + h count of unknown H + target xyz.</summary>
+    public static (int Caster, int Target, int Skill, int HitMs, int Reuse)? TryParseMagicSkillUse(byte[] body)
+    {
+        if (body.Length < 55 || body[0] != 0x48) return null;
+        try
+        {
+            var r = new PacketReader(body);
+            r.C();
+            r.D(); // slot
+            int caster = r.D(), target = r.D();
+            r.C(); // unk
+            int skill = r.D();
+            r.D(); // level
+            int hit = r.D();
+            r.D(); // reuse group
+            int reuse = r.D();
+            r.D(); r.D(); r.D(); // caster xyz
+            if (r.Left < 2) return null;
+            int n = r.H() & 0xFFFF;
+            if (n > 64 || r.Left < n * 2 + 2) return null;
+            for (int i = 0; i < n; i++) r.H();
+            r.H(); // unk2
+            // target xyz optional leftover
+            if (skill <= 0 || caster == 0) return null;
+            return (caster, target, skill, hit, reuse);
+        }
+        catch (Exception) { return null; }
     }
 
     /// <summary>NpcHtmlMessage 0x19: d npcOid, S html, optional trailing dwords (item/quest/response).</summary>

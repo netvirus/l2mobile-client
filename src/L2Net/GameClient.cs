@@ -556,23 +556,52 @@ public sealed class GameClient : IDisposable
                 {
                     string sender = say.Sender;
                     string text = say.Text;
+                    string color = "#b09b79";
+                    if (say.SysMsgId > 0 && text.Length == 0)
+                    {
+                        var (resolved, c) = World.FormatSystemMessage?.Invoke(say.SysMsgId, new List<object>()) ?? ($"#{say.SysMsgId}", "#b09b79");
+                        text = resolved;
+                        color = c;
+                    }
                     lock (World.Sync)
                     {
                         if (say.Oid != 0 && sender.Length == 0 && World.Objects.TryGetValue(say.Oid, out var talker))
                             sender = talker.Name;
-                        // Skip empty "HTML:" GM path lines if text still missing after classic parse.
-                        if (!(sender.Equals("HTML", StringComparison.OrdinalIgnoreCase) && text.Length == 0))
+                        // L2OFF GM "HTML: grabner001.htm" path spam — drop always.
+                        if (!sender.Equals("HTML", StringComparison.OrdinalIgnoreCase))
                         {
-                            World.Chat.Add(new ChatLine(DateTime.Now, say.Chat, sender, text));
+                            World.Chat.Add(new ChatLine(DateTime.Now, say.Chat, sender, text, color));
                             if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
                         }
                     }
-                    World.DebugLog?.Invoke($"GF Say2 type={say.Chat} from '{sender}': {text}");
+                    World.DebugLog?.Invoke($"GF Say2 type={say.Chat} from '{sender}' sm={say.SysMsgId}: {text}");
                     PacketReceived?.Invoke(new Packet { Opcode = "0x4A", Name = "Say2", Ok = true, Raw = body }, body);
                     return;
                 }
             }
             catch (Exception e) { World.DebugLog?.Invoke($"GF Say2 fail {e.Message}"); }
+        }
+        // GF MagicSkillUse 0x48: hard-parse so skill FX still fire when the schema leftover-fails.
+        if (IsGf87 && body[0] == 0x48)
+        {
+            try
+            {
+                if (GfWire.TryParseMagicSkillUse(body) is { } msu)
+                {
+                    lock (World.Sync)
+                    {
+                        World.Actions.Add((msu.Caster, msu.Skill, msu.HitMs, 0, msu.Target));
+                        if (World.Objects.TryGetValue(msu.Caster, out var caster) && msu.Target != msu.Caster)
+                            caster.Target = msu.Target;
+                        if (msu.Caster == World.Me.ObjectId && msu.Reuse > 0)
+                            World.SkillReady[msu.Skill] = DateTime.Now.AddMilliseconds(msu.Reuse);
+                    }
+                    World.AttackLog?.Invoke($"{DateTime.Now:HH:mm:ss.fff} gf-msu skill={msu.Skill} caster={msu.Caster} target={msu.Target} hit={msu.HitMs}");
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x48", Name = "MagicSkillUse", Ok = true, Raw = body }, body);
+                    return;
+                }
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF MagicSkillUse fail {e.Message}"); }
         }
         if (IsGf87 && body[0] == 0x19)
         {
@@ -709,7 +738,12 @@ public sealed class GameClient : IDisposable
         Send(w.ToArray());
     }
 
-    public void ShopClose() => Send(new PacketWriter(0xD0).H(0x76).ToArray());
+    public void ShopClose()
+    {
+        // Classic BuyList/SellList has no Ex close; D0 76 is only for ExBuySellList (FE B7).
+        if (World.Market.ShopClassic) return;
+        Send(new PacketWriter(0xD0).H(0x76).ToArray());
+    }
 
     /// <summary>RequestMultiSellChoose 0xB0: pick an exchange from MultiSellList (amount + empty enchant/aug/elem trailer).</summary>
     public void MultiSellChoose(int listId, int exchangeId, long amount, int enchant = 0)
@@ -722,6 +756,16 @@ public sealed class GameClient : IDisposable
     }
 
     public void UseItem(int itemObjectId) => Send(new PacketWriter(0x19).D(itemObjectId).D(0).ToArray());
+
+    /// <summary>RequestExTryToPutEnchantTargetItem D0 4C: put a weapon/armor under the open enchant scroll.</summary>
+    public void PutEnchantTarget(int itemObjectId) => Send(new PacketWriter(0xD0).H(0x4C).D(itemObjectId).ToArray());
+
+    /// <summary>RequestEnchantItem 0x5F: confirm enchant (supportOid 0 when none).</summary>
+    public void RequestEnchantItem(int itemObjectId, int supportObjectId = 0) =>
+        Send(new PacketWriter(0x5F).D(itemObjectId).D(supportObjectId).ToArray());
+
+    /// <summary>RequestExCancelEnchantItem D0 4E.</summary>
+    public void CancelItemEnchant() => Send(new PacketWriter(0xD0).H(0x4E).ToArray());
 
     /// <summary>C_ICON_ACTION: 0 sit/stand, 1 walk/run.</summary>
     public void BasicAction(int actionId, bool ctrl = false, bool shift = false) => Send(new PacketWriter(0x56).D(actionId).D(ctrl ? 1 : 0).C(shift ? 1 : 0).ToArray());

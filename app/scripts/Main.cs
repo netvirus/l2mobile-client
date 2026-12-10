@@ -132,6 +132,8 @@ public partial class Main : Node
             if (lang == "ru") lang = "en"; // legacy Russian UI → English
             if (lang is "es" or "en") GameSettings.Language = lang;
         }
+        // Sysmsg table before EnterWorld — welcome Say2 uses Message=id (#34) and needs FormatSystemMessage ready.
+        GameView.EnsureSysMsgWiring();
         AddChild(new Audio { Name = "Audio" });   // music and sounds of the client, for every screen
         // Desktop check without a server: L2_REPLAY=<capture.bin> [L2_REPLAY_SKIP=n] [L2_SHOT=png, L2_QUIT=1].
         // Desktop model check: L2_MODEL=<file under assets> [L2_ANIM=prefix] L2_SHOT=png.

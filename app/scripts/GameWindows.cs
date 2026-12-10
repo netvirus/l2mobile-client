@@ -561,6 +561,36 @@ public partial class GameView
 				string corner = item.Count > 1 ? Short(item.Count) : Enchant(oid);
 				var slot = (DragSlot)L2Ui.Slot(ItemIcon(item.Item), corner, () =>
 				{
+					// Enchant scroll mode (ChooseInventoryItem / item 959…): tap the weapon to enchant.
+					bool enchanting;
+					lock (_world.Sync) enchanting = _world.ItemEnchantOpen;
+					if (enchanting)
+					{
+						Safe(() =>
+						{
+							_client!.PutEnchantTarget(itemOid);
+							_client!.RequestEnchantItem(itemOid, 0);
+						});
+						lock (_world.Sync)
+						{
+							_world.ItemEnchantTarget = itemOid;
+							_world.ItemEnchantVersion++;
+						}
+						ShowNotice(Lang.T("Enchant") + ": " + itemName);
+						RefreshSoon("Inventory");
+						return;
+					}
+					// Arm local enchant pick if this is a scroll — some L2OFF builds skip 0x7C.
+					if (IsWeaponEnchantScroll(item.Item))
+					{
+						lock (_world.Sync)
+						{
+							_world.ItemEnchantScroll = item.Item;
+							_world.ItemEnchantOpen = true;
+							_world.ItemEnchantTarget = 0;
+							_world.ItemEnchantVersion++;
+						}
+					}
 					Safe(() => _client!.UseItem(itemOid));
 					RefreshSoon("Inventory");
 				}, 36, ItemTooltip(oid), new ShortcutDrag { Type = 1, Id = itemOid });
@@ -805,6 +835,12 @@ public partial class GameView
 		}
 		return _hennas.TryGetValue(id, out var h) ? h : null;
 	}
+
+	/// <summary>Common weapon enchant scrolls (incl. 959 Scroll: Enchant Weapon S). Armor scrolls omitted — same flow works if server sends 0x7C.</summary>
+	private static bool IsWeaponEnchantScroll(int itemId) => itemId is
+		729 or 730 or 947 or 948 or 951 or 952 or 955 or 956 or 959 or 960
+		or 6571 or 6572 or 6573 or 6574 or 6575 or 6576 or 6577 or 6578
+		or 6569 or 6570 or 22006 or 22007 or 22008 or 22009 or 22010 or 22011 or 22012 or 22013;
 
 	private string Enchant(int oid)
 	{

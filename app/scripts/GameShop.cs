@@ -311,6 +311,37 @@ public partial class GameView
         w.Visible = false;
     }
 
+    // ------------------------------------------------------------------ Item enchant (ChooseInventoryItem / scroll 959)
+    private int _itemEnchSeen = -1, _itemEnchResultSeen;
+
+    private void UpdateItemEnchant()
+    {
+        int ver, resultVer;
+        bool open;
+        int scroll;
+        (int Outcome, int Item, long Count, int Version) result;
+        lock (_world.Sync)
+        {
+            ver = _world.ItemEnchantVersion;
+            open = _world.ItemEnchantOpen;
+            scroll = _world.ItemEnchantScroll;
+            result = _world.ItemEnchantResult;
+            resultVer = result.Version;
+        }
+        if (resultVer != _itemEnchResultSeen && resultVer > 0)
+        {
+            _itemEnchResultSeen = resultVer;
+            // Outcome: 0 success, 1 fail destroy, 2 fail keep, 3 blessed fail… — treat 0 as ok.
+            ShowNotice(result.Outcome == 0 ? Lang.T("Enchant succeeded.") : Lang.T("Enchant failed."));
+        }
+        if (ver == _itemEnchSeen) return;
+        _itemEnchSeen = ver;
+        if (!open) return;
+        ShowNotice(Lang.T("Select items.") + (scroll != 0 ? $" ({Names.Item(scroll)})" : ""));
+        if (_windows.TryGetValue("Inventory", out var inv) && inv.Visible) Fill("Inventory", inv);
+        else OpenWindow("Inventory");
+    }
+
     // ------------------------------------------------------------------ MultiSell (GF 0xD0)
     private const string MultiSellWindow = "MultiSell";
     private int _msSeen = -1;

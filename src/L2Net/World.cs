@@ -181,6 +181,11 @@ public sealed class World
     /// <summary>ExEnchantSkillResult: the last attempt (1 succeeded).</summary>
     public (bool Ok, int Version) EnchantResult;
 
+    /// <summary>Item enchant (ChooseInventoryItem 0x7C + RequestEnchantItem): scroll item id, selected weapon oid, result.</summary>
+    public bool ItemEnchantOpen;
+    public int ItemEnchantScroll, ItemEnchantTarget, ItemEnchantVersion;
+    public (int Outcome, int Item, long Count, int Version) ItemEnchantResult;
+
     public void OnEnchantSkill(byte[] body)
     {
         var r = new PacketReader(body, 3);
@@ -772,11 +777,57 @@ public sealed class World
             lock (Sync) QuestHunts[quest] = npcs;
             return;
         }
+        // GF87 classic NPC BuyList 0x07 / SellList 0x06 (Grabner etc.): not ExBuySellList FE B7
+        if (p.Raw.Length > 1 && p.Raw[0] == 0x07)
+        {
+            lock (Sync) Market.OnClassicBuyList(p.Raw, DebugLog);
+            return;
+        }
+        if (p.Raw.Length > 1 && p.Raw[0] == 0x06)
+        {
+            lock (Sync) Market.OnClassicSellList(p.Raw, DebugLog);
+            return;
+        }
         // NPC shop (ExBuySellList of this server): its own layout, read raw
         if (p.Raw.Length > 7 && p.Raw[0] == 0xFE && p.Raw[1] == 0xB7 && p.Raw[2] == 0x00)
         {
             DebugLog?.Invoke($"shop packet len={p.Raw.Length} hex={Convert.ToHexString(p.Raw, 0, Math.Min(p.Raw.Length, 120))}");
             lock (Sync) Market.OnShop(p.Raw, DebugLog);
+            return;
+        }
+        // ChooseInventoryItem 0x7C: enchant scroll (959…) — open bag pick mode
+        if (p.Name == "ChooseInventoryItem" || (p.Raw.Length >= 5 && p.Raw[0] == 0x7C))
+        {
+            int scroll = p.Ok ? I(p.Fields, "Scroll") : (p.Raw.Length >= 5 ? BitConverter.ToInt32(p.Raw, 1) : 0);
+            lock (Sync)
+            {
+                ItemEnchantScroll = scroll;
+                ItemEnchantTarget = 0;
+                ItemEnchantOpen = scroll != 0;
+                ItemEnchantVersion++;
+            }
+            DebugLog?.Invoke($"ChooseInventoryItem scroll={scroll}");
+            return;
+        }
+        // Item EnchantResult 0x87
+        if (p.Name == "EnchantResult" || (p.Raw.Length >= 5 && p.Raw[0] == 0x87 && p.Name != "ExEnchantSkillResult"))
+        {
+            try
+            {
+                var r = new PacketReader(p.Raw);
+                r.C();
+                int outcome = r.D(), item = r.Left >= 4 ? r.D() : 0;
+                long count = r.Left >= 8 ? r.Q() : 0;
+                lock (Sync)
+                {
+                    ItemEnchantResult = (outcome, item, count, ItemEnchantResult.Version + 1);
+                    ItemEnchantOpen = false;
+                    ItemEnchantTarget = 0;
+                    ItemEnchantVersion++;
+                }
+                DebugLog?.Invoke($"EnchantResult outcome={outcome} item={item} count={count}");
+            }
+            catch (Exception e) { DebugLog?.Invoke("EnchantResult " + e.Message); }
             return;
         }
         // GF MultiSellList (S→C 0xD0): schema decode; open the exchange window
@@ -821,7 +872,8 @@ public sealed class World
         {
             bool allowPartial = p.Name is "Say2" or "UserInfo" or "ItemList" or "InventoryUpdate"
                 or "SkillList" or "NpcInfo" or "CharInfo" or "ShortCutInit" or "StatusUpdate"
-                or "AbnormalStatusUpdate" or "QuestList" or "NpcHtmlMessage" or "ExNpcQuestHtmlMessage";
+                or "AbnormalStatusUpdate" or "QuestList" or "NpcHtmlMessage" or "ExNpcQuestHtmlMessage"
+                or "MagicSkillUse" or "BuyList" or "SellList" or "ChooseInventoryItem" or "EnchantResult";
             if (!allowPartial && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID")))
                 return;
             if (allowPartial && p.Name is not "Say2" and not "UserInfo")
@@ -1108,10 +1160,22 @@ public sealed class World
                         : f.GetValueOrDefault("Message") is string ms ? ms
                         : "";
                     if (text.Length == 0 && Protocol.AsLong(f.GetValueOrDefault("Message")) is long smid && smid > 0)
-                        text = $"#{smid}";
+                    {
+                        var (resolved, color) = FormatSystemMessage?.Invoke((int)smid, new List<object>()) ?? ($"#{smid}", "#b09b79");
+                        text = resolved;
+                        if (I(f, "Talker OID") != 0 && Objects.TryGetValue(I(f, "Talker OID"), out var talker0) && sender.Length == 0) sender = talker0.Name;
+                        // L2OFF GM "HTML: path.htm" admin spam — never show in chat.
+                        if (sender.Equals("HTML", StringComparison.OrdinalIgnoreCase)) break;
+                        var sysLine = new ChatLine(DateTime.Now, I(f, "Chat"), sender, text, color);
+                        DebugLog?.Invoke($"say2 sysmsg {smid} from '{sender}': {text}");
+                        Chat.Add(sysLine);
+                        if (Chat.Count > 200) { Chat.RemoveAt(0); ChatRemoved++; }
+                        Changed?.Invoke("chat", sysLine);
+                        break;
+                    }
                     if (I(f, "Talker OID") != 0 && Objects.TryGetValue(I(f, "Talker OID"), out var talker) && sender.Length == 0) sender = talker.Name;
-                    // L2OFF GM "HTML: path" notify with failed text: drop empty HTML: noise.
-                    if (sender.Equals("HTML", StringComparison.OrdinalIgnoreCase) && text.Length == 0) break;
+                    // L2OFF GM "HTML: path.htm" admin notify spam.
+                    if (sender.Equals("HTML", StringComparison.OrdinalIgnoreCase)) break;
                     var line = new ChatLine(DateTime.Now, I(f, "Chat"), sender, text);
                     DebugLog?.Invoke($"say2 type {line.Type} from '{sender}': {text} | raw {Convert.ToHexString(p.Raw, 0, Math.Min(p.Raw.Length, 60))}");
                     Chat.Add(line);
