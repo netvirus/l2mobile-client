@@ -360,25 +360,66 @@ public sealed class GameClient : IDisposable
     /// <summary>Select a character and enter the world; the reader thread starts and UserInfo fills World.Me.</summary>
     public void EnterWorld(int slot, int timeoutMs = 30000)
     {
+        // NetPro RequestGameStart: d slot, h0, d0, d0, d0 (19B). Opcode 0x12 is identity in the GF shuffle.
         Send(new PacketWriter(0x12).D(slot).H(0).D(0).D(0).D(0).ToArray());
         var selectedRaw = WaitFor(0x0B);
         var selected = Protocol.Decode(selectedRaw);
         World.Me.Name = selected.Str("Name");
+        World.Me.ObjectId = (int)selected.Long("Character ID");
         World.Me.X = (int)selected.Long("Location X");
         World.Me.Y = (int)selected.Long("Location Y");
         World.Me.Z = (int)selected.Long("Location Z");
-        // GF KeyPacket already seeded the shuffle; CharacterSelected's GoD "CM seed" trailer is not
-        // re-applied on OFF GF87 (schema still carries it from NetPro/414 — ignore leftovers).
+        if (World.Me.ObjectId == 0)
+            throw new GameException("CharacterSelected charId=0 (select failed)");
+
+        // OFF GF: KeyInit AND CharacterSelected both carry the opcode-shuffle seed at the tail.
+        // After 0x0B the server re-inits its decode table; without re-applying here, encode(0x11)
+        // lands on a wrong handler (CacheD RequestDeletePet / charId 0 / account_id 0).
+        if (IsGf87)
+            MaybeReseedObfuscationFromCharacterSelected(selectedRaw);
+
+        // EnterWorld body: empty is accepted by stock OFF when CliExt=0; 104B tracert+GG via L2_ENTERWORLD_104=1.
+        var enter = new PacketWriter(0x11);
+        if (Environment.GetEnvironmentVariable("L2_ENTERWORLD_104") is "1" or "true" or "yes")
+            enter.B(new byte[104]);
         if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
-            World.DebugLog?.Invoke($"CharacterSelected len={selectedRaw.Length} ok={selected.Ok} enc11=0x{_opcodeObf?.Encode(0x11) ?? 0x11:x2}");
-        // GF RequestEnterWorld: 5×IPv4 tracert + 4×d GG + b[64] GG + d GG (104 bytes). Zeros are accepted by stock L2Server.
-        // Opcode 0x11 is obfuscated (not protected) — must match server decode table from KeyPacket seed.
-        Send(new PacketWriter(0x11).B(new byte[104]).ToArray());
+            World.DebugLog?.Invoke($"CharacterSelected len={selectedRaw.Length} id={World.Me.ObjectId} enc11=0x{_opcodeObf?.Encode(0x11) ?? 0x11:x2} enterBody={enter.ToArray().Length - 1}");
+        Send(enter.ToArray());
         _tcp.ReceiveTimeout = 0;
         _running = true;
+        string? disconnectReason = null;
+        void OnDisc(string r) => disconnectReason = r;
+        Disconnected += OnDisc;
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "l2net-reader" };
         _reader.Start();
-        if (!World.InWorld.Wait(timeoutMs)) throw new GameException("no UserInfo within 30 s after EnterWorld");
+        try
+        {
+            if (!World.InWorld.Wait(timeoutMs))
+                throw new GameException(disconnectReason is { Length: > 0 }
+                    ? $"no UserInfo after EnterWorld (disconnected: {disconnectReason})"
+                    : "no UserInfo within 30 s after EnterWorld");
+        }
+        finally { Disconnected -= OnDisc; }
+    }
+
+    /// <summary>Re-build the C→S opcode shuffle from CharacterSelected's trailing dword when it looks like a seed.</summary>
+    private void MaybeReseedObfuscationFromCharacterSelected(byte[] selectedRaw)
+    {
+        if (selectedRaw.Length < 5) return;
+        uint seed = BinaryPrimitives.ReadUInt32LittleEndian(selectedRaw.AsSpan(selectedRaw.Length - 4));
+        uint prev = _opcodeObf?.Seed ?? 0;
+        // Trailing 0 = stock GF padding after Class — keep KeyPacket table.
+        // Accept same-as-KeyPacket, or a wide random seed (class ids are << 0x10000).
+        bool lookLikeSeed = seed != 0 && (seed == prev || seed > 0x10000);
+        if (!lookLikeSeed)
+        {
+            if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+                World.DebugLog?.Invoke($"CharacterSelected tail=0x{seed:x8} (keep KeyPacket seed=0x{prev:x8})");
+            return;
+        }
+        _opcodeObf = new OpcodeObfuscator(seed);
+        if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
+            World.DebugLog?.Invoke($"CharacterSelected reseed 0x{prev:x8}→0x{seed:x8} enc11=0x{_opcodeObf.Encode(0x11):x2}");
     }
 
     private byte[] WaitFor(int opcode, int timeoutMs = 30000)

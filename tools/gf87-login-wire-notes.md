@@ -45,6 +45,10 @@ Implementado en `OpcodeObfuscator` + `GameClient.Connect`. S→C sin ofuscar.
 
 **Protect list GF:** solo `0x12` (CharacterSelect) y `0xB1` (NetPing). **No** proteger `0x11` (EnterWorld) ni `0xD0` (Ex): si se fuerza identidad en `0x11`, el server lo decodifica a otro opcode → silencio en L2Server + timeout `no UserInfo within 30s`. AuthLogin puede seguir OK porque el swap de protect casi no toca `0x2B`.
 
+**CharacterSelected re-seed:** OFF manda el seed de shuffle otra vez al final de `0x0B`. Tras Select, el GS re-arma su tabla; el cliente debe hacer lo mismo antes de `0x11`. Sin eso: EnterWorld ofuscado con seed viejo → handler equivocado → CacheD `RequestDeletePet` / `char Id[0]` / `account_id(0)` y kick ~10s.
+
+**EnterWorld body:** por defecto vacío (CliExt=0). `L2_ENTERWORLD_104=1` fuerza tracert+GG 104B.
+
 ## «no time server» / LoginFail 19
 
 Retail reason **19** = `TIME_LEFT_EXPIRED` → «no time left on this account». Not AuthLogin key order.
