@@ -38,11 +38,17 @@ public sealed class GameClient : IDisposable
     public static string ProtocolId { get; private set; } = "414";
     public static bool IsGf87 => ProtocolId is "87" or "gf87";
 
-    /// <summary>CliExt wire (checksum + XOR). Diego: leave OFF ([CliExt] Enabled=0). Do not re-enable here.</summary>
+    /// <summary>CliExt wire (checksum + XOR). Diego: VPS [CliExt] Enabled=0 — leave OFF.</summary>
     public static bool UseCliExt { get; set; }
 
-    /// <summary>Must match ServerExt.ini [CliExt] Version when UseCliExt is on (local pack documents Version=6).</summary>
+    /// <summary>Must match ServerExt.ini [CliExt] Version when UseCliExt is on (Diego: v6 worked, v4 did not).</summary>
     public static int CliExtVersion { get; set; } = 6;
+
+    /// <summary>GF87 only: XOR 0xA6 after GameCipher on C→S (seen on one PC pcap). Off by default — VPS CliExt=0 has no A6 undo.</summary>
+    public static bool UseXorA6 { get; set; }
+
+    /// <summary>GF87 AuthLogin: if true, send PC pcap 59B layout (extra D 0x52). If false, stock SdddddQ 55B.</summary>
+    public static bool UsePcAuthLogin59 { get; set; }
 
     /// <summary>Select embedded packet schema + handshake revision. Call before connecting.
     /// GF87: hAuthD login checksum. CliExt OFF by default; set L2_CLIEXT=1 for Version=6 diagnostic
@@ -66,6 +72,9 @@ public sealed class GameClient : IDisposable
         CliExtVersion = 6;
         if (int.TryParse(Environment.GetEnvironmentVariable("L2_CLIEXT_VERSION"), out int ver) && ver is 4 or 6)
             CliExtVersion = ver;
+        // A6 / 59B only if explicitly requested — VPS CliExt=0; stock path is 55B + GameCipher.
+        UseXorA6 = Environment.GetEnvironmentVariable("L2_XOR_A6") is "1" or "true" or "yes";
+        UsePcAuthLogin59 = Environment.GetEnvironmentVariable("L2_AUTH_PC59") is "1" or "true" or "yes";
     }
 
     // XOR-"00000035" blob from GF Engine.dll / l2.exe / L2Server.exe (identical). Stock VersionPacket
@@ -136,14 +145,13 @@ public sealed class GameClient : IDisposable
         lock (_sendLock)
         {
             // CliExt (Enabled=1): checksum on plaintext (skip 0x0E), then game cipher, then XOR (Version from ServerExt).
-            // GF87 stock PC wire (pcap 2026-12-09): after GameCipher on encrypted C→S, XOR every byte with 0xA6.
-            // S→C stays stock (charlist 0x09 decrypts without A6). Not CliExt v4/v6 keystream.
+            // GF87 default (VPS CliExt=0): GameCipher only. Optional L2_XOR_A6=1 for the old PC-pcap A6 layer.
             bool cliExt = UseCliExt && _out is not null && body.Length > 0 && body[0] != 0x0E;
             if (cliExt) body = _cliExt.AppendChecksum(body);
             bool gameCrypt = _out is not null;
             _out?.Encrypt(body);
             if (cliExt) CliExtWire.Xor(body, CliExtVersion);
-            else if (IsGf87 && gameCrypt)
+            else if (IsGf87 && gameCrypt && UseXorA6)
             {
                 for (int i = 0; i < body.Length; i++) body[i] ^= 0xA6;
             }
@@ -187,18 +195,18 @@ public sealed class GameClient : IDisposable
         _out = new GameCipher(key);
 
         // RequestLogin 0x2B (AuthLogin).
-        // PC capture 2026-12-09 (pcap login→lobby): uid-first SddddddQ, len=59:
-        //   S(acc).D(uid).D(play).D(uid).D(sid).D(lang).D(unk=0x52).Q(0)
-        // Wire = GameCipher(plain) then XOR 0xA6 (see Send). S→C without A6.
-        // GoD 414 keeps NetPro SdddddQd (uid-first + trailing D0), no A6.
+        // GF87 stock (CliExt=0): SdddddQ uid-first 55B — matches OfflineShop / L2Server LoginPacket.
+        // Optional L2_AUTH_PC59=1: pcap 59B + D(0x52). Optional L2_XOR_A6=1 after cipher.
+        // GoD 414: SdddddQd (uid-first + trailing D0).
         string account = Account.Trim().ToLowerInvariant();
         PacketWriter login;
         if (IsGf87)
         {
-            // unk=0x52 matched PC lobby capture (6th dword before Q0).
             login = new PacketWriter(0x2B).S(account)
                 .D(Login.Uid).D(Login.OneTimeKey).D(Login.Uid).D(Login.LoginKey)
-                .D(Language).D(0x52).Q(0);
+                .D(Language);
+            if (UsePcAuthLogin59) login.D(0x52);
+            login.Q(0);
         }
         else
         {
@@ -207,7 +215,7 @@ public sealed class GameClient : IDisposable
                 .D(Language).Q(0).D(0);
         }
         if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
-            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} order={(IsGf87 ? "uid-first+unk+Q0" : "uid-first+D0")} uid={Login.Uid} playKey={Login.OneTimeKey} sid={Login.LoginKey} lang={Language} len={login.ToArray().Length}");
+            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} gf={(IsGf87 ? (UsePcAuthLogin59 ? "59+0x52" : "55 SdddddQ") : "414")} a6={UseXorA6} uid={Login.Uid} playKey={Login.OneTimeKey} sid={Login.LoginKey} len={login.ToArray().Length}");
         Send(login.ToArray());
         try
         {
