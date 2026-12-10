@@ -32,7 +32,8 @@ public partial class Main : Node
     /// <summary>The login on screen is for one more window; the active one waits (Cancel returns to it).</summary>
     private bool _adding;
 
-    private string _host = ProjectSettings.GetSetting("l2/server_host", "127.0.0.1").AsString();   // project.godot [l2] server_host; set your server there
+    private string _host = ProjectSettings.GetSetting("l2/server_host", "127.0.0.1").AsString();   // project.godot [l2] server_host; dedicated GF = 135.148.136.157
+    private string _protocol = ProjectSettings.GetSetting("l2/protocol", "87").AsString();          // 87 = GF NetPro; 414 = GoD
     private string _account = "";
     private string _password = "";
     private string _character = "";
@@ -113,11 +114,20 @@ public partial class Main : Node
     {
         // check of the report: L2_CRASHTEST=1 throws on a thread (the next start shows the report)
         if (System.Environment.GetEnvironmentVariable("L2_CRASHTEST") == "1") new System.Threading.Thread(() => throw new System.IO.IOException("Broken pipe (test)")).Start();
+        if (System.Environment.GetEnvironmentVariable("L2_SERVER_HOST") is { Length: > 0 } envHost) _host = envHost;
+        if (System.Environment.GetEnvironmentVariable("L2_PROTOCOL") is { Length: > 0 } envProto) _protocol = envProto;
+        GameClient.ConfigureProtocol(_protocol);
         _ui = new CanvasLayer { Layer = 10 };
         AddChild(_ui);
         if (CrashReport.TakePending() is { } crash) CallDeferred(nameof(ShowCrash), crash);
         LoadSettings();
         GameSettings.Load();
+        // Default UI language English (project.godot [l2] language); saved game.cfg still wins once set.
+        if (ProjectSettings.HasSetting("l2/language"))
+        {
+            string lang = ProjectSettings.GetSetting("l2/language", "en").AsString();
+            if (lang is "en" or "ru") GameSettings.Language = lang;
+        }
         AddChild(new Audio { Name = "Audio" });   // music and sounds of the client, for every screen
         // Desktop check without a server: L2_REPLAY=<capture.bin> [L2_REPLAY_SKIP=n] [L2_SHOT=png, L2_QUIT=1].
         // Desktop model check: L2_MODEL=<file under assets> [L2_ANIM=prefix] L2_SHOT=png.
@@ -337,8 +347,7 @@ public partial class Main : Node
         cfg.Save(SettingsPath);
     }
 
-    /// <summary>A screen of the client before the game: the HF loading art behind, the Lineage II logo, and a window
-    /// of the client's interface in the lower middle.</summary>
+    /// <summary>A screen of the client before the game: loading art (if assets are on the device), logo, centered login window.</summary>
     private VBoxContainer NewScreen(string title)
     {
         ClearLobby();
@@ -347,8 +356,14 @@ public partial class Main : Node
         root.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _ui.AddChild(root);
         _screen = root;
-        root.AddChild(new ColorRect { Color = Colors.Black }.With(c => c.SetAnchorsPreset(Control.LayoutPreset.FullRect)));
-        // the client's loading art (GoD: L2Font-ru.loading02-ru, its upper 1024x768) and its start logo
+        // Fallback atmosphere when assets were not pushed (APK is code-only).
+        root.AddChild(new ColorRect { Color = new Color(0.07f, 0.08f, 0.12f) }.With(c => c.SetAnchorsPreset(Control.LayoutPreset.FullRect)));
+        root.AddChild(new ColorRect { Color = new Color(0.12f, 0.14f, 0.22f, 0.85f) }.With(c =>
+        {
+            c.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+            c.AnchorTop = 0.55f;
+        }));
+        // GoD loading art when present under files/assets (tools/push-assets.ps1)
         if (Assets.LoadTexture("sys/loading.jpg") is { } art)
         {
             var bg = new TextureRect
@@ -364,14 +379,14 @@ public partial class Main : Node
             root.AddChild(new TextureRect
             {
                 Texture = logo, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-                AnchorLeft = 0.5f, AnchorRight = 0.5f, OffsetLeft = -120, OffsetRight = 120, OffsetTop = 10, OffsetBottom = 150,
+                AnchorLeft = 0.5f, AnchorRight = 0.5f, OffsetLeft = -120, OffsetRight = 120, OffsetTop = 24, OffsetBottom = 160,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             });
         // The scroll area shrinks above the on-screen keyboard and follows the focused field.
         _scroll = new ScrollContainer { FollowFocus = true, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, ScrollDeadzone = 12 };
         _scroll.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         root.AddChild(_scroll);
-        var column = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill, Alignment = BoxContainer.AlignmentMode.End };
+        var column = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill, Alignment = BoxContainer.AlignmentMode.Center };
         _scroll.AddChild(column);
         var center = new CenterContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         column.AddChild(center);
@@ -418,7 +433,7 @@ public partial class Main : Node
     {
         // the client's login music (musicinfo 0: INTRO)
         if (Audio.Instance is { } au) { au.SetWorld(null); au.PlayMusic(0); }
-        var box = NewScreen("Вход в игру");
+        var box = NewScreen(Lang.T("Вход в игру"));
         LineEdit account = null!, password = null!;
         CheckBox remember = null!;
         Button login = null!;
@@ -426,7 +441,7 @@ public partial class Main : Node
         {
             // saved accounts: one line per account and character; a tap fills the fields (and enters at once when the password is
             // remembered), the character is chosen in the list. A character that a window already plays is greyed out.
-            box.AddChild(L2Ui.Label("Сохранённые аккаунты", L2Ui.Font, L2Ui.Gold));
+            box.AddChild(L2Ui.Label(Lang.T("Сохранённые аккаунты"), L2Ui.Font, L2Ui.Gold));
             var lines = _recent.Where(r => _accounts.ContainsKey(r.Account)).ToList();
             foreach (var name in _accounts.Keys)
                 if (!lines.Exists(r => string.Equals(r.Account, name, StringComparison.OrdinalIgnoreCase))) lines.Add((name, ""));
@@ -470,8 +485,8 @@ public partial class Main : Node
                 box.AddChild(row);
             }
         }
-        account = Field(box, "Аккаунт", _account);
-        password = Field(box, "Пароль", _password, secret: true);
+        account = Field(box, Lang.T("Аккаунт"), _account);
+        password = Field(box, Lang.T("Пароль"), _password, secret: true);
         remember = new CheckBox { Text = Lang.T("Запомнить пароль"), ButtonPressed = _remember };
         // the language of the client and of the server's texts (applied at login)
         var lang = new OptionButton();
@@ -486,7 +501,7 @@ public partial class Main : Node
         };
         box.AddChild(lang);
         box.AddChild(remember);
-        login = L2Ui.Button("Войти", () => { }, 0);
+        login = L2Ui.Button(Lang.T("Войти"), () => { }, 0);
         login.CustomMinimumSize = new Vector2(0, 32);
         box.AddChild(login);
         _status = L2Ui.Label(message, L2Ui.Font, L2Ui.Text);
@@ -533,29 +548,32 @@ public partial class Main : Node
     private void Connect(bool selectCharacter)
     {
         ApplyLanguage();
+        GameClient.ConfigureProtocol(_protocol);
         string host = _host, account = _account, password = _password;
         Task.Run(() =>
         {
             try
             {
                 LoginResult login;
-                using (var lc = new LoginClient(host)) login = lc.Login(account, password);
-                string gameHost = login.GameHost is "127.0.0.1" or "localhost" ? host : login.GameHost;
-                var client = new GameClient(gameHost, login.GamePort, login, account);
+                using (var lc = new LoginClient(host)) login = lc.Login(account, password, gameHost: host);
+                // Always prefer the configured public host (ServerList often has 127.0.0.1 / LAN on dedicated).
+                string gameHost = host;
+                int gamePort = login.GamePort > 0 ? login.GamePort : 7777;
+                var client = new GameClient(gameHost, gamePort, login, account);
                 try { client.Connect(); }
-                catch (RevisionRefused)
+                catch (RevisionRefused) when (!GameClient.IsGf87)
                 {
-                    // the server has no mobile client kind (revision 4140): the GoD revision, without its extra packets
+                    // GoD only: server has no mobile kind 4140 → retry stock 414. GF87 must stay on revision 87.
                     client.Dispose();
                     GameClient.ClientRevision = GameClient.GodRevision;
-                    client = new GameClient(gameHost, login.GamePort, login, account);
+                    client = new GameClient(gameHost, gamePort, login, account);
                     client.Connect();
                 }
                 Callable.From(() => OnConnected(client, selectCharacter)).CallDeferred();
             }
             catch (Exception e)
             {
-                string text = e.Message;
+                string text = e is LoginException or GameException ? e.Message : "network: " + e.Message;
                 Callable.From(() => OnConnectFailed(text, selectCharacter)).CallDeferred();
             }
         });
@@ -565,11 +583,13 @@ public partial class Main : Node
     {
         if (!selectCharacter && _reconnectAttempts > 0 && _reconnectAttempts < ReconnectTries)
         {
-            ScheduleReconnect("Нет связи: " + error);
+            ScheduleReconnect(Lang.T("Нет связи: ") + error);
             return;
         }
         _reconnectAttempts = 0;
-        ShowLogin(selectCharacter ? "Ошибка входа: " + error : $"Не удалось переподключиться ({ReconnectTries} попыток): {error}");
+        ShowLogin(selectCharacter
+            ? Lang.T("Ошибка входа: ") + error
+            : Lang.T("Не удалось переподключиться") + $" ({ReconnectTries}): {error}");
     }
 
     private void OnConnected(GameClient client, bool selectCharacter)
@@ -880,7 +900,10 @@ public partial class Main : Node
         if (_game is null)
         {
             var box = NewScreen("Переподключение");
-            box.AddChild(L2Ui.Label($"Попытка {_reconnectAttempts} из {ReconnectTries}: {reason}", L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(270, 0); }));
+            string attempt = Lang.English
+                ? $"Attempt {_reconnectAttempts} of {ReconnectTries}: {reason}"
+                : $"Попытка {_reconnectAttempts} из {ReconnectTries}: {reason}";
+            box.AddChild(L2Ui.Label(attempt, L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(270, 0); }));
             var cancel = L2Ui.Button("Отмена", () => { }, 270);
             cancel.Pressed += () => { _reconnectAttempts = 1000; ShowLogin(""); };
             box.AddChild(cancel);

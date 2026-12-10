@@ -687,6 +687,24 @@ public sealed class World
 
     private static int I(Dictionary<string, object> f, string key) => (int)(Protocol.AsLong(f.GetValueOrDefault(key)) ?? 0);
 
+    /// <summary>Stable GF/GoD UserInfo head: dddd X/Y/Z/Vehicle, d ObjectId, S Name. Used when the schema is !Ok.</summary>
+    private void ApplyUserInfoHead(byte[] raw)
+    {
+        if (raw.Length < 22 || raw[0] != 0x32) return;
+        try
+        {
+            var r = new PacketReader(raw, 1);
+            int x = r.D(), y = r.D(), z = r.D();
+            r.D(); // vehicle
+            int oid = r.D();
+            string name = r.S();
+            if (Me.ObjectId == 0) Me.ObjectId = oid;
+            if (string.IsNullOrEmpty(Me.Name) && name.Length > 0) Me.Name = name;
+            if (Me.X == 0 && Me.Y == 0) { Me.X = x; Me.Y = y; Me.Z = z; }
+        }
+        catch (Exception) { /* keep whatever Protocol decoded */ }
+    }
+
     /// <summary>Debug sink (watch mode on the PC): packets that failed to decode and servitor packets.</summary>
     public static Action<string>? DebugLog;
 
@@ -774,7 +792,9 @@ public sealed class World
                 lock (Sync) MailLists = ($"{p.Name}: {e.Message}", MailLists.Version + 1);
             }
         }
-        if (!p.Ok && p.Name != "Say2" && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID"))) return;
+        // UserInfo must still enter the world on GF87 even when the GoD-copied schema is !Ok
+        // ("too short" / leftover bytes). Without this, EnterWorld times out after CharacterSelected.
+        if (!p.Ok && p.Name is not ("Say2" or "UserInfo") && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID"))) return;
         var f = p.Fields;
         lock (Sync)
         {
@@ -812,6 +832,12 @@ public sealed class World
                     Me.SetPvpFlag(I(f, "PvP flag")); Me.Karma = I(f, "Karma");
                     Me.StoreType = I(f, "Private store");
                     if (Me.StoreType == 0) Me.StoreMsg = "";
+                    if (!p.Ok)
+                    {
+                        // Partial GF decode: still seed coords/name from the stable head when missing.
+                        ApplyUserInfoHead(p.Raw);
+                        DebugLog?.Invoke($"UserInfo layout mismatch ({p.Error}); entered with partial fields");
+                    }
                     InWorld.Set();
                     break;
                 case "StatusUpdate":
