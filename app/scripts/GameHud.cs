@@ -425,17 +425,18 @@ public partial class GameView
             System.IO.File.AppendAllText(System.IO.Path.Combine(OS.GetUserDataDir(), "loc.log"), $"{DateTime.Now:HH:mm:ss} {_world.Me.X},{_world.Me.Y},{_world.Me.Z}\n");
             return;
         }
-        // GM //commands: while invisible the server often refuses Say2; Bypass (-h admin_…) reaches AdminCommandHandler.
+        // GM //commands → SendBypassBuildCmd 0x74 (same as PC client). Not Say2, not HTML Bypass 0x23.
         if (text.StartsWith("//"))
         {
             string cmd = text.Trim();
             if (cmd.Length <= 2) return;
+            string payload = cmd[2..].Trim();
             System.Threading.Tasks.Task.Run(() =>
             {
                 try { _client?.AdminBypass(cmd); }
                 catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); }
             });
-            ShowNotice($"{Lang.T("Sent")}: {cmd}");
+            ShowNotice($"{Lang.T("Sent")} [0x74]: //{payload}");
             return;
         }
         // the client's prefixes pick the channel: "name text a private message, ! shout, # party, @ clan, + trade,
@@ -838,8 +839,8 @@ public partial class GameView
         }
         if (cmds.Count == 0)
         {
-            // Fallback: macros named //admin / //hide … still work via Bypass without parsed lines.
-            if (name.StartsWith("//")) { Safe(() => _client!.AdminBypass(name)); ShowNotice($"{Lang.T("Sent")}: {name}"); return; }
+            // Fallback: macros named //hide … → BuildCmd 0x74.
+            if (name.StartsWith("//")) { Safe(() => _client!.AdminBypass(name)); ShowNotice($"{Lang.T("Sent")} [0x74]: {name}"); return; }
             ShowNotice($"Macro «{name}»: {Lang.T("No commands in this macro.")}");
             return;
         }

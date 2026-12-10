@@ -763,19 +763,22 @@ public sealed class GameClient : IDisposable
         Send(w.ToArray());
     }
 
-    /// <summary>A link of an NPC dialog: "bypass -h cmd" sends cmd, "link file" asks for another page.</summary>
-    /// <summary>RequestBypassToServer (0x23). L2OFF/L2J HTML form is usually "-h …"; chat //cmds are normalized by the HUD.</summary>
+    /// <summary>NPC/HTML bypass (RequestBypassToServer 0x23): community board, dialog links, <c>-h …</c>.</summary>
     public void Bypass(string command) => Send(new PacketWriter(0x23).S(command).ToArray());
 
-    /// <summary>GM chat //cmd → Bypass. <c>//admin</c> → <c>-h admin_admin</c>; <c>//hide off</c> → <c>-h admin_hide off</c>.</summary>
+    /// <summary>Official client GM //command packet (SendBypassBuildCmd 0x74 on GF/HF). Payload is the text
+    /// after <c>//</c> — e.g. <c>hide off</c>, <c>gmspeed 1</c>. Not RequestBypassToServer; not L2J <c>admin_*</c>.</summary>
+    public void SendBuildCmd(string command) => Send(new PacketWriter(0x74).S(command).ToArray());
+
+    /// <summary>Chat <c>//cmd</c> → SendBypassBuildCmd. L2OFF builder cmds (<c>hide</c>, <c>gmspeed</c>, …).
+    /// Note: L2OFF has no L2J <c>//admin</c> HTML panel; Alt+G is the PC GM UI.</summary>
     public void AdminBypass(string slashCommand)
     {
         string cmd = slashCommand.Trim();
         if (cmd.StartsWith("//")) cmd = cmd[2..].Trim();
+        if (cmd.StartsWith("admin_", StringComparison.OrdinalIgnoreCase)) cmd = cmd["admin_".Length..].Trim();
         if (cmd.Length == 0) return;
-        if (!cmd.StartsWith("admin_", StringComparison.OrdinalIgnoreCase)) cmd = "admin_" + cmd;
-        if (!cmd.StartsWith("-h ", StringComparison.OrdinalIgnoreCase)) cmd = "-h " + cmd;
-        Bypass(cmd);
+        SendBuildCmd(cmd);
     }
     public void LinkHtml(string file) => Send(new PacketWriter(0x22).S(file).ToArray());
     /// <summary>The links of a tutorial window (.premium...): "link x" is TutorialLinkHtml 0x85, a command TutorialPassCmdToServer 0x86.</summary>
