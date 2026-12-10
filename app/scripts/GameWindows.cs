@@ -427,7 +427,7 @@ public partial class GameView
 		}
 		// Paperdoll | bag: tighter classic proportions (8-col bag, less empty chrome than the wide 10-col grid).
 		const int bagCols = 8;
-		const float slot = 40f;
+		const float slotSize = 40f;
 		var row = new HBoxContainer();
 		row.AddThemeConstantOverride("separation", 8);
 		w.Body.AddChild(row);
@@ -459,10 +459,10 @@ public partial class GameView
 					long bodyPart = L2Net.Protocol.AsLong(hit.Value.GetValueOrDefault("Body part")) ?? 0;
 					// a click takes the item off, as in the client
 					// worn things go onto the shortcut bar too (weapon swap, as in the client)
-					cell = (DragSlot)L2Ui.Slot(ItemIcon(itemId), Enchant(oid), () => { UnequipWorn(oid, mask is 0x30 or 0x6 ? takeOff : bodyPart, mask is 0x30 or 0x6 ? mask & ~takeOff : 0); RefreshSoon("Inventory"); }, slot, ItemTooltip(oid),
+					cell = (DragSlot)L2Ui.Slot(ItemIcon(itemId), Enchant(oid), () => { UnequipWorn(oid, mask is 0x30 or 0x6 ? takeOff : bodyPart, mask is 0x30 or 0x6 ? mask & ~takeOff : 0); RefreshSoon("Inventory"); }, slotSize, ItemTooltip(oid),
 						new ShortcutDrag { Type = 1, Id = oid });
 				}
-				else cell = (DragSlot)L2Ui.Slot(null, "", null, slot, slotName);
+				else cell = (DragSlot)L2Ui.Slot(null, "", null, slotSize, slotName);
 				if (hit.Value is not null) WithGrade(cell, _world.Inventory[hit.Key].Item);
 				// an item dragged from the bag onto the doll is put on (the server picks the slot)
 				cell.Accepts = d => d.Type == 1 && d.FromSlot < 0;
@@ -495,9 +495,9 @@ public partial class GameView
 		if (bracelet.Value is not null)
 		{
 			int boid = bracelet.Key; long bpart = L2Net.Protocol.AsLong(bracelet.Value.GetValueOrDefault("Body part")) ?? 0;
-			talismans.AddChild(L2Ui.Slot(ItemIcon(_world.Inventory[boid].Item), "", () => { Safe(() => _client!.UnequipItem(bpart)); RefreshSoon("Inventory"); }, slot, ItemTooltip(boid)));
+			talismans.AddChild(L2Ui.Slot(ItemIcon(_world.Inventory[boid].Item), "", () => { Safe(() => _client!.UnequipItem(bpart)); RefreshSoon("Inventory"); }, slotSize, ItemTooltip(boid)));
 		}
-		else talismans.AddChild(L2Ui.Slot(null, "", null, slot, Lang.T("No bracelet")));
+		else talismans.AddChild(L2Ui.Slot(null, "", null, slotSize, Lang.T("No bracelet")));
 		var talismanGrid = new GridContainer { Columns = 3 };
 		talismanGrid.AddThemeConstantOverride("h_separation", 2);
 		talismanGrid.AddThemeConstantOverride("v_separation", 2);
@@ -540,7 +540,7 @@ public partial class GameView
 		count.AddChild(countLabel);
 		count.AddChild(new Control { CustomMinimumSize = new Vector2(8, 0) });
 		right.AddChild(count);
-		var tabs = new TabContainer { CustomMinimumSize = new Vector2(bagCols * (slot + 1) + 16, 300), SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+		var tabs = new TabContainer { CustomMinimumSize = new Vector2(bagCols * (slotSize + 1) + 16, 300), SizeFlagsVertical = Control.SizeFlags.ExpandFill };
 		right.AddChild(tabs);
 		foreach (var (title, quest) in new[] { ("Default", false), ("Quest", true) })
 		{
@@ -597,7 +597,7 @@ public partial class GameView
 					}
 					Safe(() => _client!.UseItem(itemOid));
 					RefreshSoon("Inventory");
-				}, slot, ItemTooltip(oid), new ShortcutDrag { Type = 1, Id = itemOid });
+				}, slotSize, ItemTooltip(oid), new ShortcutDrag { Type = 1, Id = itemOid });
 				// pulled out of the windows onto the world: thrown on the ground, if the item may be (Itemdata is_drop)
 				if (CanDrop(item.Item))
 					slot.DraggedOut = at =>
@@ -2264,7 +2264,7 @@ public partial class GameView
 					row.AddChild(iconBtn);
 					// Pair with a preceding skill-name line (flat HTML had the name above the icon button).
 					if (caption.Length == 0 && body.GetChildCount() > 0 && body.GetChild(body.GetChildCount() - 1) is RichTextLabel prev
-					    && prev.GetParsedText().Trim() is { Length: > 0 and < 80 })
+						&& prev.GetParsedText().Trim() is { Length: > 0 and < 80 })
 					{
 						body.RemoveChild(prev);
 						prev.CustomMinimumSize = new Vector2(Math.Max(80, width - 48), 0);
@@ -2340,8 +2340,8 @@ public partial class GameView
 	{
 		if (leaf.Length == 0) return null;
 		if (System.Text.RegularExpressions.Regex.Match(leaf, @"^skill(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
-		    && int.TryParse(m.Groups[1].Value, out int sid)
-		    && SkillIcon(sid) is { } fromTable) return fromTable;
+			&& int.TryParse(m.Groups[1].Value, out int sid)
+			&& SkillIcon(sid) is { } fromTable) return fromTable;
 		return IconFile(leaf) ?? Assets.LoadTexture("icons/" + leaf.ToLowerInvariant() + ".png");
 	}
 
