@@ -44,10 +44,11 @@ public sealed class GameClient : IDisposable
     /// <summary>Must match ServerExt.ini [CliExt] Version when UseCliExt is on (Diego: v6 worked, v4 did not).</summary>
     public static int CliExtVersion { get; set; } = 6;
 
-    /// <summary>GF87 only: XOR 0xA6 after GameCipher on C→S (seen on one PC pcap). Off by default — VPS CliExt=0 has no A6 undo.</summary>
-    public static bool UseXorA6 { get; set; }
+    /// <summary>GF87 only: after GameCipher on C→S, XOR every byte with this value.
+    /// Live PC capture 2026-12-09 (CliExt off): <c>0x0C</c>. Older pcap had <c>0xA6</c>. 0 = disabled. S→C never uses this.</summary>
+    public static byte PostCryptXor { get; set; }
 
-    /// <summary>GF87 AuthLogin: if true, send PC pcap 59B layout (extra D 0x52). If false, stock SdddddQ 55B.</summary>
+    /// <summary>GF87 AuthLogin: if true, send PC layout 59B (extra D 0x52). If false, stock SdddddQ 55B.</summary>
     public static bool UsePcAuthLogin59 { get; set; }
 
     /// <summary>Select embedded packet schema + handshake revision. Call before connecting.
@@ -56,11 +57,30 @@ public sealed class GameClient : IDisposable
     public static void ConfigureProtocol(string id)
     {
         id = (id ?? "414").Trim().ToLowerInvariant();
+        UseCliExt = Environment.GetEnvironmentVariable("L2_CLIEXT") is "1" or "true" or "yes";
+        CliExtVersion = 6;
+        if (int.TryParse(Environment.GetEnvironmentVariable("L2_CLIEXT_VERSION"), out int ver) && ver is 4 or 6)
+            CliExtVersion = ver;
+        PostCryptXor = 0;
+        UsePcAuthLogin59 = false;
+
         if (id is "87" or "gf87")
         {
             ProtocolId = "87";
             ClientRevision = Gf87Revision;
             LoginCrypt.UseHAuthDChecksum = true;
+            // Live PC CliExt=0 (2026-12-09): 59B + post-crypt XOR 0x0C. L2_POST_XOR / L2_AUTH_PC59 override.
+            UsePcAuthLogin59 = Environment.GetEnvironmentVariable("L2_AUTH_PC59") is not "0" and not "false";
+            PostCryptXor = 0x0C;
+            var xorEnv = Environment.GetEnvironmentVariable("L2_POST_XOR");
+            if (!string.IsNullOrWhiteSpace(xorEnv))
+            {
+                if (xorEnv is "0" or "off" or "false") PostCryptXor = 0;
+                else if (xorEnv.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                    PostCryptXor = Convert.ToByte(xorEnv, 16);
+                else if (byte.TryParse(xorEnv, out byte xb)) PostCryptXor = xb;
+            }
+            if (Environment.GetEnvironmentVariable("L2_XOR_A6") is "1" or "true" or "yes") PostCryptXor = 0xA6;
         }
         else
         {
@@ -68,13 +88,6 @@ public sealed class GameClient : IDisposable
             ClientRevision = 4140;
             LoginCrypt.UseHAuthDChecksum = false;
         }
-        UseCliExt = Environment.GetEnvironmentVariable("L2_CLIEXT") is "1" or "true" or "yes";
-        CliExtVersion = 6;
-        if (int.TryParse(Environment.GetEnvironmentVariable("L2_CLIEXT_VERSION"), out int ver) && ver is 4 or 6)
-            CliExtVersion = ver;
-        // A6 / 59B only if explicitly requested — VPS CliExt=0; stock path is 55B + GameCipher.
-        UseXorA6 = Environment.GetEnvironmentVariable("L2_XOR_A6") is "1" or "true" or "yes";
-        UsePcAuthLogin59 = Environment.GetEnvironmentVariable("L2_AUTH_PC59") is "1" or "true" or "yes";
     }
 
     // XOR-"00000035" blob from GF Engine.dll / l2.exe / L2Server.exe (identical). Stock VersionPacket
@@ -144,16 +157,16 @@ public sealed class GameClient : IDisposable
     {
         lock (_sendLock)
         {
-            // CliExt (Enabled=1): checksum on plaintext (skip 0x0E), then game cipher, then XOR (Version from ServerExt).
-            // GF87 default (VPS CliExt=0): GameCipher only. Optional L2_XOR_A6=1 for the old PC-pcap A6 layer.
+            // CliExt (Enabled=1): checksum + GameCipher + CliExt XOR.
+            // GF87 CliExt=0 (VPS): GameCipher + optional PostCryptXor (live PC=0x0C). S→C never post-XORs.
             bool cliExt = UseCliExt && _out is not null && body.Length > 0 && body[0] != 0x0E;
             if (cliExt) body = _cliExt.AppendChecksum(body);
             bool gameCrypt = _out is not null;
             _out?.Encrypt(body);
             if (cliExt) CliExtWire.Xor(body, CliExtVersion);
-            else if (IsGf87 && gameCrypt && UseXorA6)
+            else if (IsGf87 && gameCrypt && PostCryptXor != 0)
             {
-                for (int i = 0; i < body.Length; i++) body[i] ^= 0xA6;
+                for (int i = 0; i < body.Length; i++) body[i] ^= PostCryptXor;
             }
             var frame = new byte[body.Length + 2];
             BinaryPrimitives.WriteUInt16LittleEndian(frame, (ushort)frame.Length);
@@ -195,8 +208,7 @@ public sealed class GameClient : IDisposable
         _out = new GameCipher(key);
 
         // RequestLogin 0x2B (AuthLogin).
-        // GF87 stock (CliExt=0): SdddddQ uid-first 55B — matches OfflineShop / L2Server LoginPacket.
-        // Optional L2_AUTH_PC59=1: pcap 59B + D(0x52). Optional L2_XOR_A6=1 after cipher.
+        // Live PC CliExt=0 (2026-12-09): SddddddQ 59B uid-first + D(0x52) + Q0, then PostCryptXor.
         // GoD 414: SdddddQd (uid-first + trailing D0).
         string account = Account.Trim().ToLowerInvariant();
         PacketWriter login;
@@ -215,7 +227,7 @@ public sealed class GameClient : IDisposable
                 .D(Language).Q(0).D(0);
         }
         if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
-            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} gf={(IsGf87 ? (UsePcAuthLogin59 ? "59+0x52" : "55 SdddddQ") : "414")} a6={UseXorA6} uid={Login.Uid} playKey={Login.OneTimeKey} sid={Login.LoginKey} len={login.ToArray().Length}");
+            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} gf={(IsGf87 ? (UsePcAuthLogin59 ? "59+0x52" : "55") : "414")} xor=0x{PostCryptXor:x2} uid={Login.Uid} play={Login.OneTimeKey} sid={Login.LoginKey} len={login.ToArray().Length}");
         Send(login.ToArray());
         try
         {
