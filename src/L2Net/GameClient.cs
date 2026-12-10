@@ -548,6 +548,32 @@ public sealed class GameClient : IDisposable
             }
             catch (Exception e) { World.DebugLog?.Invoke($"GF ItemList fail {e.Message}"); }
         }
+        if (IsGf87 && body[0] == 0x4A)
+        {
+            try
+            {
+                if (GfWire.TryParseSay2(body) is { } say)
+                {
+                    string sender = say.Sender;
+                    string text = say.Text;
+                    lock (World.Sync)
+                    {
+                        if (say.Oid != 0 && sender.Length == 0 && World.Objects.TryGetValue(say.Oid, out var talker))
+                            sender = talker.Name;
+                        // Skip empty "HTML:" GM path lines if text still missing after classic parse.
+                        if (!(sender.Equals("HTML", StringComparison.OrdinalIgnoreCase) && text.Length == 0))
+                        {
+                            World.Chat.Add(new ChatLine(DateTime.Now, say.Chat, sender, text));
+                            if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                        }
+                    }
+                    World.DebugLog?.Invoke($"GF Say2 type={say.Chat} from '{sender}': {text}");
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x4A", Name = "Say2", Ok = true, Raw = body }, body);
+                    return;
+                }
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF Say2 fail {e.Message}"); }
+        }
         if (IsGf87 && body[0] == 0x19)
         {
             try

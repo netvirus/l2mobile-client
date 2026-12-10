@@ -2281,20 +2281,33 @@ public partial class GameView
 		html = ClientStrings(html);
 		string s = System.Text.RegularExpressions.Regex.Replace(html, @"\s+", " ");
 		s = s.Replace("[", "[lb]");
-		var rx = new System.Text.RegularExpressions.Regex(@"<(/?)(\w+)([^>]*)>");
 		int pos = 0;
 		var open = new Stack<string>();
-		foreach (System.Text.RegularExpressions.Match m in rx.Matches(s))
+		while (pos < s.Length)
 		{
-			if (m.Index < pos) continue;
-			sb.Append(System.Net.WebUtility.HtmlDecode(s[pos..m.Index]));
-			pos = m.Index + m.Length;
-			bool close = m.Groups[1].Value == "/";
-			string tag = m.Groups[2].Value.ToLowerInvariant(), attrs = m.Groups[3].Value;
+			int lt = s.IndexOf('<', pos);
+			if (lt < 0)
+			{
+				sb.Append(System.Net.WebUtility.HtmlDecode(s[pos..]));
+				break;
+			}
+			if (lt > pos) sb.Append(System.Net.WebUtility.HtmlDecode(s[pos..lt]));
+			// Quote-aware tag end: L2 admin buttons often contain `>` inside quoted attrs (or value="<--").
+			int gt = FindHtmlTagEnd(s, lt + 1);
+			if (gt < 0) { sb.Append('<'); pos = lt + 1; continue; }
+			string raw = s[(lt + 1)..gt];
+			pos = gt + 1;
+			bool close = raw.StartsWith('/');
+			if (close) raw = raw[1..];
+			int sp = 0;
+			while (sp < raw.Length && (char.IsLetterOrDigit(raw[sp]) || raw[sp] == '_')) sp++;
+			string tag = raw[..sp].ToLowerInvariant();
+			string attrs = sp < raw.Length ? raw[sp..] : "";
 			string Attr(string name)
 			{
 				var a = System.Text.RegularExpressions.Regex.Match(attrs, name + "\\s*=\\s*\"([^\"]*)\"", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-				if (!a.Success) a = System.Text.RegularExpressions.Regex.Match(attrs, name + @"\s*=\s*([^\s>]*)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+				if (!a.Success) a = System.Text.RegularExpressions.Regex.Match(attrs, name + "\\s*=\\s*'([^']*)'", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+				if (!a.Success) a = System.Text.RegularExpressions.Regex.Match(attrs, name + @"\s*=\s*([^\s>]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 				return a.Success ? a.Groups[1].Value.Trim() : "";
 			}
 			string Link(string action)
@@ -2322,13 +2335,11 @@ public partial class GameView
 				case "a": sb.Append("\u0003"); break;
 				case "button" when !close:
 				{
-					// Offline buffer uses value="" + fore=icon.skillN (icon-only). Keep action; label from value or icon.
 					string value = Attr("value"), fore = Attr("fore"), back = Attr("back");
 					string label = value;
 					if (label.Length == 0)
 					{
 						string icon = fore.Length > 0 ? fore : back;
-						// icon.skill1234 → "1234" as hint; FillHtml can still show "…"
 						int dot = icon.LastIndexOf('.');
 						label = dot >= 0 && icon.Length > dot + 1 ? icon[(dot + 1)..] : (icon.Length > 0 ? icon : "…");
 					}
@@ -2344,13 +2355,28 @@ public partial class GameView
 				}
 				case "title" when !close:
 					int end = s.IndexOf("</title>", pos, StringComparison.OrdinalIgnoreCase);
-					if (end > 0) pos = end;
+					if (end > 0) pos = end + "</title>".Length;
 					break;
 			}
 		}
-		if (pos < s.Length) sb.Append(System.Net.WebUtility.HtmlDecode(s[pos..]));
 		while (open.Count > 0) sb.Append(open.Pop());
 		return sb.ToString().Trim();
+	}
+
+	/// <summary>Index of the closing <c>&gt;</c> of an HTML tag starting after <c>&lt;</c>, ignoring <c>&gt;</c> inside quotes.</summary>
+	private static int FindHtmlTagEnd(string s, int from)
+	{
+		bool dq = false, sq = false;
+		for (int i = from; i < s.Length; i++)
+		{
+			char c = s[i];
+			if (dq) { if (c == '"') dq = false; continue; }
+			if (sq) { if (c == '\'') sq = false; continue; }
+			if (c == '"') { dq = true; continue; }
+			if (c == '\'') { sq = true; continue; }
+			if (c == '>') return i;
+		}
+		return -1;
 	}
 
 	private int _boardShown;

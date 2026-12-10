@@ -1102,10 +1102,16 @@ public sealed class World
                     break;
                 case "Say2":
                 {
-                    // NetPro2 Say2: Talker OID, Chat, Talker (name), Message (system string id), Message#2 (text).
+                    // NetPro2: Talker S, Message d (sysmsg id), Message#2 S when id < 0.
                     string sender = p.Str("Talker");
-                    string text = f.ContainsKey("Message#2") ? p.Str("Message#2") : p.Str("Message");
+                    string text = f.ContainsKey("Message#2") ? p.Str("Message#2")
+                        : f.GetValueOrDefault("Message") is string ms ? ms
+                        : "";
+                    if (text.Length == 0 && Protocol.AsLong(f.GetValueOrDefault("Message")) is long smid && smid > 0)
+                        text = $"#{smid}";
                     if (I(f, "Talker OID") != 0 && Objects.TryGetValue(I(f, "Talker OID"), out var talker) && sender.Length == 0) sender = talker.Name;
+                    // L2OFF GM "HTML: path" notify with failed text: drop empty HTML: noise.
+                    if (sender.Equals("HTML", StringComparison.OrdinalIgnoreCase) && text.Length == 0) break;
                     var line = new ChatLine(DateTime.Now, I(f, "Chat"), sender, text);
                     DebugLog?.Invoke($"say2 type {line.Type} from '{sender}': {text} | raw {Convert.ToHexString(p.Raw, 0, Math.Min(p.Raw.Length, 60))}");
                     Chat.Add(line);

@@ -156,6 +156,40 @@ public static class GfWire
         }
     }
 
+    /// <summary>Say2 0x4A. NetPro uses Talker S + Message d (sysmsg id; S only when id &lt; 0).
+    /// Vanganth L2OFF GM HTML notify often uses classic oid+type+S name+S text (no sysmsg dword) —
+    /// schema then leaves Talker="HTML" and empty text. Try classic first when it fits exactly.</summary>
+    public static (int Oid, int Chat, string Sender, string Text)? TryParseSay2(byte[] body)
+    {
+        if (body.Length < 9 || body[0] != 0x4A) return null;
+        // 1) Classic OFF: c, d oid, d chat, S talker, S message — exact consume.
+        try
+        {
+            var r = new PacketReader(body);
+            r.C();
+            int oid = r.D(), chat = r.D();
+            string sender = r.S(), text = r.S();
+            if (r.Left == 0 && (sender.Length > 0 || text.Length > 0))
+                return (oid, chat, sender, text);
+        }
+        catch (Exception) { }
+        // 2) NetPro: c, d oid, d chat, S talker, d sm [, S message if sm < 0]
+        try
+        {
+            var r = new PacketReader(body);
+            r.C();
+            int oid = r.D(), chat = r.D();
+            string sender = r.S();
+            int sm = r.D();
+            string text = sm < 0 && r.Left >= 2 ? r.S() : "";
+            // leftover ok for ferry/extra; prefer having a real message string
+            if (text.Length > 0 || sender.Length > 0)
+                return (oid, chat, sender, text);
+        }
+        catch (Exception) { }
+        return null;
+    }
+
     /// <summary>NpcHtmlMessage 0x19: d npcOid, S html, optional trailing dwords (item/quest/response).</summary>
     public static (int NpcOid, string Html)? TryParseNpcHtml(byte[] body)
     {
