@@ -45,7 +45,8 @@ public sealed class GameClient : IDisposable
     public static int CliExtVersion { get; set; } = 6;
 
     /// <summary>Select embedded packet schema + handshake revision. Call before connecting.
-    /// GF87: hAuthD login checksum. CliExt forced OFF (no L2_CLIEXT opt-in).</summary>
+    /// GF87: hAuthD login checksum. CliExt OFF by default; set L2_CLIEXT=1 for Version=6 diagnostic
+    /// (Diego: v4 failed on PC, v6 worked when briefly enabled).</summary>
     public static void ConfigureProtocol(string id)
     {
         id = (id ?? "414").Trim().ToLowerInvariant();
@@ -61,8 +62,10 @@ public sealed class GameClient : IDisposable
             ClientRevision = 4140;
             LoginCrypt.UseHAuthDChecksum = false;
         }
-        UseCliExt = false;
+        UseCliExt = Environment.GetEnvironmentVariable("L2_CLIEXT") is "1" or "true" or "yes";
         CliExtVersion = 6;
+        if (int.TryParse(Environment.GetEnvironmentVariable("L2_CLIEXT_VERSION"), out int ver) && ver is 4 or 6)
+            CliExtVersion = ver;
     }
 
     // XOR-"00000035" blob from GF Engine.dll / l2.exe / L2Server.exe (identical). Stock VersionPacket
@@ -133,10 +136,17 @@ public sealed class GameClient : IDisposable
         lock (_sendLock)
         {
             // CliExt (Enabled=1): checksum on plaintext (skip 0x0E), then game cipher, then XOR (Version from ServerExt).
+            // GF87 stock PC wire (pcap 2026-12-09): after GameCipher on encrypted C→S, XOR every byte with 0xA6.
+            // S→C stays stock (charlist 0x09 decrypts without A6). Not CliExt v4/v6 keystream.
             bool cliExt = UseCliExt && _out is not null && body.Length > 0 && body[0] != 0x0E;
             if (cliExt) body = _cliExt.AppendChecksum(body);
+            bool gameCrypt = _out is not null;
             _out?.Encrypt(body);
             if (cliExt) CliExtWire.Xor(body, CliExtVersion);
+            else if (IsGf87 && gameCrypt)
+            {
+                for (int i = 0; i < body.Length; i++) body[i] ^= 0xA6;
+            }
             var frame = new byte[body.Length + 2];
             BinaryPrimitives.WriteUInt16LittleEndian(frame, (ushort)frame.Length);
             body.CopyTo(frame, 2);
@@ -154,8 +164,10 @@ public sealed class GameClient : IDisposable
     /// <summary>Version, key, login: fills Characters (the selection screen).</summary>
     public void Connect()
     {
-        // ProtocolVersion 0x0E: d revision + b[256] ClientKey + d crc(0). Key matches GF Engine.dll.
-        Send(new PacketWriter(0x0E).D(ClientRevision).B(ClientKey).D(0).ToArray());
+        // ProtocolVersion 0x0E: d revision + b[256] ClientKey + d crc.
+        // PC GF87 trail is LE 0x601F5D11 (wire bytes 11 5D 1F 60); GoD keeps 0.
+        int versionTrail = IsGf87 ? unchecked((int)0x601F5D11) : 0;
+        Send(new PacketWriter(0x0E).D(ClientRevision).B(ClientKey).D(versionTrail).ToArray());
         PacketReader r;
         try { r = new PacketReader(Receive()); }
         catch (Exception) when (ClientRevision != GodRevision && !IsGf87)
@@ -174,19 +186,19 @@ public sealed class GameClient : IDisposable
         _in = new GameCipher(key);
         _out = new GameCipher(key);
 
-        // RequestLogin 0x2B (AuthLogin). Stock L2Server LoginPacket @0x940098 Disassemble("SdddddQ"):
-        //   S(acc).D(uid).D(playKey).D(uid).D(sid).D(lang).Q(0)
-        // Same order as OfflineShopRestore Assemble("SdddddQ", account, accountId, playKey, accountId, rnd, 1, 0).
-        // GF87: no trailing D(0). GoD 414 keeps NetPro trailing D(0). CliExt not applied (UseCliExt=false).
-        // Note: 09h "play-first" AuthProbe was a false lead vs stock; DummyPacket C[14] is opcode 0x0E
-        // when CliExt is ON and the client omits checksum — not a reason to flip field order.
+        // RequestLogin 0x2B (AuthLogin).
+        // PC capture 2026-12-09 (pcap login→lobby): uid-first SddddddQ, len=59:
+        //   S(acc).D(uid).D(play).D(uid).D(sid).D(lang).D(unk=0x52).Q(0)
+        // Wire = GameCipher(plain) then XOR 0xA6 (see Send). S→C without A6.
+        // GoD 414 keeps NetPro SdddddQd (uid-first + trailing D0), no A6.
         string account = Account.Trim().ToLowerInvariant();
         PacketWriter login;
         if (IsGf87)
         {
+            // unk=0x52 matched PC lobby capture (6th dword before Q0).
             login = new PacketWriter(0x2B).S(account)
                 .D(Login.Uid).D(Login.OneTimeKey).D(Login.Uid).D(Login.LoginKey)
-                .D(Language).Q(0);
+                .D(Language).D(0x52).Q(0);
         }
         else
         {
@@ -195,7 +207,7 @@ public sealed class GameClient : IDisposable
                 .D(Language).Q(0).D(0);
         }
         if (Environment.GetEnvironmentVariable("L2_DEBUG_PACKETS") == "1")
-            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} order=uid-first/SdddddQ uid={Login.Uid} playKey={Login.OneTimeKey} sid={Login.LoginKey} lang={Language} len={login.ToArray().Length} trailD0={!IsGf87} cliExt={UseCliExt}");
+            World.DebugLog?.Invoke($"AuthLogin 0x2B account={account} order={(IsGf87 ? "uid-first+unk+Q0" : "uid-first+D0")} uid={Login.Uid} playKey={Login.OneTimeKey} sid={Login.LoginKey} lang={Language} len={login.ToArray().Length}");
         Send(login.ToArray());
         try
         {

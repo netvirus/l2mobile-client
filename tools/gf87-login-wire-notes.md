@@ -35,7 +35,8 @@ XOR-`00000035` 256-byte blob is **identical** in GF `Engine.dll`, `l2.exe`, `L2S
 
 ## CliExt
 
-Forced OFF in `ConfigureProtocol`. Do not re-enable for this stack.
+OFF by default. PC pcap AuthLogin uses **XOR 0xA6** after GameCipher (not CliExt staticKey4/6).  
+Diego diagnostic: if CliExt is ON, **Version=6** works on PC, Version=4 does not — `L2_CLIEXT=1` + `CliExtVersion=6`.
 
 ## «no time server» / LoginFail 19
 
