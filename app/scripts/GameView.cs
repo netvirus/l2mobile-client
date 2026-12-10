@@ -2025,12 +2025,19 @@ public partial class Creature : Node3D
             string wantBody = System.IO.Path.GetFileNameWithoutExtension(wantFile);
             if (wantBody.Length > 0 && wantBody != _bodyName)
             {
-                _model?.QueueFree();
-                _model = null;
+                // Swap body only when the new scene is ready so //hide off / CharInfo does not flash capsules.
+                var old = _model;
                 _animator = null;
                 _dressed = "";
                 _bodyName = wantBody;
-                NpcModels.GetFile(wantFile, AttachModel);
+                string loading = wantBody;
+                NpcModels.GetFile(wantFile, scene =>
+                {
+                    if (!IsInstanceValid(this) || _bodyName != loading) { scene = null; return; }
+                    if (old is not null && IsInstanceValid(old)) old.QueueFree();
+                    if (_model == old) _model = null;
+                    AttachModel(scene);
+                });
             }
         }
         if (_model is not null && _bodyName.Length > 0)

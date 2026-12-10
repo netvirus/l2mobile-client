@@ -235,6 +235,15 @@ public sealed class ModelAnimator
     public void Update(bool moving, bool dead, bool fighting, bool sitting = false)
     {
         if (_player is null) return;
+        // Leaving sit/death (hide-off CharInfo fix, revive, stand-up): drop a stuck one-shot so walk/wait can resume.
+        bool posed = _current is "death" or "deathwait" or "sit" or "sitwait";
+        if (posed && !dead && !(sitting && !moving))
+        {
+            _oneShotUntil = 0;
+            _queue.Clear();
+            _looping = false;
+            _current = "";
+        }
         if (dead || moving) _queue.Clear();
         if (Time.GetTicksMsec() / 1000.0 < _oneShotUntil && !dead && !moving)
         {
@@ -246,7 +255,8 @@ public sealed class ModelAnimator
             if (Step(_queue.Dequeue(), 0, false)) return;
         string want;
         if (dead) want = _current == "death" && !_player.IsPlaying() || _current == "deathwait" ? "deathwait" : "death";
-        else if (sitting) want = _current == "sit" && !_player.IsPlaying() || _current == "sitwait" ? "sitwait" : "sit";
+        // Moving wins over sit: a bad Standing byte used to keep sitwait while the pawn slid.
+        else if (sitting && !moving) want = _current == "sit" && !_player.IsPlaying() || _current == "sitwait" ? "sitwait" : "sit";
         else want = moving ? (Walking ? "walk" : "run") : fighting ? "atkwait" : "wait";
         if (want == _current) return;
         string? name = Find(want) ?? (want == "atkwait" ? Find("wait") : null) ?? (want == "run" ? Find("walk") : null)

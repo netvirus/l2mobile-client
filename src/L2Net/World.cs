@@ -346,9 +346,9 @@ public sealed class World
         r.D(); r.D(); r.D();
         int run = r.D(), walk = r.D();
         for (int i = 0; i < 6; i++) r.D();
-        // L2J writeF = float32 (not NetPro double).
-        double mult = r.E(); r.E();
-        double radius = r.E(), height = r.E();
+        // Same NetPro doubles as CharInfo move-mult / collision on this GF build.
+        double mult = r.F(); r.F();
+        double radius = r.F(), height = r.F();
         r.D(); r.D(); r.D();
         r.C(); bool running = r.C() != 0; r.C(); bool dead = r.C() != 0; int infoType = r.C();
         r.D(); string nick = r.S(); r.D(); r.S();
@@ -915,6 +915,8 @@ public sealed class World
                     if (Me.MaxCp <= 0 && Me.Cp > 0) Me.MaxCp = Me.Cp;
                     Me.Sp = I(f, "SP"); Me.Xp = p.Long("XP");
                     Me.Class = I(f, "Class"); Me.Race = I(f, "Race"); Me.Sex = I(f, "Sex");
+                    // Class is after the NetPro doubles; fall back to Base class if the width was wrong.
+                    if (Me.Class is < 0 or > 200) Me.Class = I(f, "Base class");
                     Me.FullRunSpeed = Math.Max(1, I(f, "Run speed") * Math.Max(0.1, p.Dbl("Move mult")));
                     Me.WalkSpeed = Math.Max(1, I(f, "Walk speed") * Math.Max(0.1, p.Dbl("Move mult")));
                     Me.RunSpeed = Me.Running ? Me.FullRunSpeed : Me.WalkSpeed;
@@ -971,8 +973,10 @@ public sealed class World
                     o.Heading = I(f, "Heading");
                     o.Moving = false;
                     o.Attackable = I(f, "Attackable") != 0;
-                    o.Dead = I(f, "Dead") != 0;
+                    // Dead is a bool byte after the move-mult doubles; only trust 0/1 (shifted reads looked "dead").
+                    o.Dead = I(f, "Dead") == 1;
                     o.Hp = I(f, "HP"); o.MaxHp = I(f, "Max HP");
+                    if (o.Dead && o.MaxHp > 0 && o.Hp > 0) o.Dead = false;
                     o.Abnormal = Protocol.AsLong(f.GetValueOrDefault("Abnormal")) ?? Protocol.AsLong(f.GetValueOrDefault("Abnormal effect")) ?? 0;
                     o.Special = Protocol.AsLong(f.GetValueOrDefault("Special effect")) ?? 0;
                     o.Team = I(f, "Team");
@@ -989,9 +993,11 @@ public sealed class World
                     o.X = o.DestX = I(f, "X"); o.Y = o.DestY = I(f, "Y"); o.Z = o.DestZ = I(f, "Z");
                     o.Heading = I(f, "Heading");
                     o.Moving = false;
-                    o.Dead = I(f, "Dead") != 0;
+                    o.Dead = I(f, "Dead") == 1;
                     o.Template = I(f, "Class");
                     o.Race = I(f, "Race"); o.Sex = I(f, "Sex"); o.BaseClass = I(f, "Base class");
+                    // Class sits after the NetPro doubles; a bad float width used to flip mystic/fighter bodies on every CharInfo.
+                    if (o.Template is < 0 or > 200) o.Template = o.BaseClass;
                     o.Agathion = I(f, "Agathion"); o.WeaponEnchant = I(f, "Weapon enchant");
                     o.Abnormal = (Protocol.AsLong(f.GetValueOrDefault("Abnormal")) ?? 0) & AbnormalVisualMask;
                     o.Hero = f.Where(kv => kv.Key.StartsWith("Hero")).Any(kv => (Protocol.AsLong(kv.Value) ?? 0) != 0);
@@ -1013,7 +1019,14 @@ public sealed class World
                     // a seller sits in his store
                     o.StoreType = I(f, "Private store");
                     if (o.StoreType == 0) o.StoreMsg = "";
-                    if (f.ContainsKey("Standing")) o.Sitting = I(f, "Standing") == 0;
+                    // Standing is a bool after the doubles; only 0 means sit (garbage != 0 used to look seated).
+                    if (f.ContainsKey("Standing"))
+                    {
+                        int standing = I(f, "Standing");
+                        o.Sitting = standing == 0;
+                        if (standing is not (0 or 1)) o.Sitting = false;
+                    }
+                    if (o.StoreType != 0) o.Sitting = true;
                     break;
                 }
                 case "SpawnItem":
@@ -1314,8 +1327,9 @@ public sealed class World
                     o.Heading = I(f, "Heading");
                     o.Moving = false;
                     o.Attackable = I(f, "Attackable") != 0;
-                    o.Dead = I(f, "Lying dead") != 0;
+                    o.Dead = I(f, "Lying dead") == 1;
                     o.Hp = I(f, "Current HP"); o.MaxHp = I(f, "Maximum HP");
+                    if (o.Dead && o.MaxHp > 0 && o.Hp > 0) o.Dead = false;
                     o.Level = I(f, "Level");
                     o.CollisionRadius = Math.Max(4, p.Dbl("Collision radius"));
                     o.CollisionHeight = Math.Max(8, p.Dbl("Collision height"));
