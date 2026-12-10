@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO;
 using System.Net.Sockets;
 
 namespace L2Net;
@@ -516,6 +517,15 @@ public sealed class GameClient : IDisposable
                 // Do NOT fall through to GoD schema — partial decode clears the bag to (0/80).
                 string hex = Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 64)));
                 World.DebugLog?.Invoke($"GF ItemList/InvUpd no layout fit len={body.Length} hex={hex}");
+                try
+                {
+                    string dump = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "L2Mobile", body[0] == 0x11 ? "gf_itemlist.bin" : "gf_invupd.bin");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dump)!);
+                    File.WriteAllBytes(dump, body);
+                    World.DebugLog?.Invoke($"GF wrote {dump}");
+                }
+                catch (Exception) { }
                 if (body[0] == 0x11)
                 {
                     lock (World.Sync)
@@ -552,9 +562,29 @@ public sealed class GameClient : IDisposable
                 {
                     GfWire.ApplySkillList(World, skills);
                     World.DebugLog?.Invoke($"GF SkillList n={skills.Count}");
+                    lock (World.Sync)
+                    {
+                        World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] Skills: {skills.Count}", "#7fc8ff"));
+                        if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                    }
                     PacketReceived?.Invoke(new Packet { Opcode = "0x5F", Name = "SkillList", Ok = true, Raw = body }, body);
                     return;
                 }
+                World.DebugLog?.Invoke($"GF SkillList no layout len={body.Length} hex={Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 48)))}");
+                try
+                {
+                    string dump = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "L2Mobile", "gf_skilllist.bin");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dump)!);
+                    File.WriteAllBytes(dump, body);
+                }
+                catch (Exception) { }
+                lock (World.Sync)
+                {
+                    World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] SkillList sin layout len={body.Length}", "#ff7c7c"));
+                    if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                }
+                PacketReceived?.Invoke(new Packet { Opcode = "0x5F", Name = "SkillList", Ok = false, Error = "gf layout miss", Raw = body }, body);
+                return; // avoid GoD schema wiping / partial garbage
             }
             catch (Exception e) { World.DebugLog?.Invoke($"GF SkillList fail {e.Message}"); }
         }

@@ -8,9 +8,19 @@ namespace L2Net;
 /// Hard-wired GF87 (OFF / CT2) parsers for packets whose GoD-414 schemas keep failing on Vanganth.
 /// Tries several chronicle-era item row layouts and picks the one that consumes the body cleanly.
 /// </summary>
-internal static class GfWire
+public static class GfWire
 {
-    public enum ItemRowLayout { FreyaNoType1, HfTimeBeforeElem, EpilogueType1, GodUsableAppearance }
+    public enum ItemRowLayout
+    {
+        FreyaNoType1,
+        HfTimeBeforeElem,
+        EpilogueType1,
+        GodUsableAppearance,
+        /// <summary>Vanganth OFF GF ItemList: leading type1 H, elements+time, NO 3× enchant-option H (64 B/row).</summary>
+        Ct2Type1NoOpt,
+        /// <summary>Same trailer as Ct2Type1NoOpt but without leading type1 (62 B/row).</summary>
+        Ct2NoType1NoOpt,
+    }
 
     public readonly record struct ItemRow(int ObjectId, int ItemId, int Slot, long Count, int Type2, int Equipped, int BodyPart, int Enchant, int Augment, int Mana, int Change);
 
@@ -91,7 +101,7 @@ internal static class GfWire
         try
         {
             int type1 = 0;
-            if (layout == ItemRowLayout.EpilogueType1) type1 = r.H() & 0xFFFF;
+            if (layout is ItemRowLayout.EpilogueType1 or ItemRowLayout.Ct2Type1NoOpt) type1 = r.H() & 0xFFFF;
             int oid = r.D();
             int itemId = r.D();
             int slot = r.D();
@@ -120,6 +130,13 @@ internal static class GfWire
                 for (int i = 0; i < 6; i++) r.H();
                 for (int i = 0; i < 3; i++) r.H();
                 r.D(); // appearance
+            }
+            else if (layout is ItemRowLayout.Ct2Type1NoOpt or ItemRowLayout.Ct2NoType1NoOpt)
+            {
+                // Vanganth GF OFF: attack element + 6 defence + time, no enchant-option shorts (row 64/62).
+                r.H(); r.H();
+                for (int i = 0; i < 6; i++) r.H();
+                time = r.D();
             }
             else
             {
@@ -212,10 +229,13 @@ internal static class GfWire
         }
     }
 
-    /// <summary>SkillList 0x5F: try CT2 (no reuse/new) then GoD (reuse + new skill trailer).</summary>
+    /// <summary>SkillList 0x5F: CT2/GoD row variants; keep the largest clean parse (leftover allowed).</summary>
     public static List<(int Id, int Level, bool Passive)>? TryParseSkillList(byte[] body)
     {
+        List<(int Id, int Level, bool Passive)>? best = null;
+        int bestScore = int.MinValue;
         foreach (bool withReuse in new[] { false, true })
+        foreach (bool twoFlags in new[] { true, false }) // disabled+enchantable vs disabled only
         {
             try
             {
@@ -224,23 +244,39 @@ internal static class GfWire
                 int n = r.D();
                 if (n < 0 || n > 1000) continue;
                 var skills = new List<(int, int, bool)>(n);
+                bool ok = true;
                 for (int i = 0; i < n; i++)
                 {
+                    if (r.Left < 12) { ok = false; break; }
                     int passive = r.D();
                     int level = r.D();
                     int id = r.D();
-                    if (withReuse) r.D();
-                    r.C(); r.C();
-                    if (id <= 0 || id > 100_000) throw new InvalidDataException("bad skill id");
+                    if (withReuse)
+                    {
+                        if (r.Left < 4) { ok = false; break; }
+                        r.D();
+                    }
+                    if (r.Left < 1) { ok = false; break; }
+                    r.C();
+                    if (twoFlags)
+                    {
+                        if (r.Left < 1) { ok = false; break; }
+                        r.C();
+                    }
+                    if (id <= 0 || id > 100_000 || level < 0 || level > 1000) { ok = false; break; }
                     skills.Add((id, level, passive != 0));
                 }
-                if (!withReuse && r.Left >= 4) r.D(); // optional New skill
-                if (r.Left != 0) continue;
-                return skills;
+                if (!ok || skills.Count == 0) continue;
+                // Optional trailing "new skill" dword on some chronicles.
+                if (r.Left >= 4 && r.Left <= 8) r.D();
+                int leftover = r.Left;
+                if (leftover < 0 || leftover > 16) continue;
+                int score = skills.Count * 100 - leftover + (leftover == 0 ? 20 : 0);
+                if (score > bestScore) { bestScore = score; best = skills; }
             }
             catch (Exception) { }
         }
-        return null;
+        return best;
     }
 
     public static void ApplySkillList(World world, List<(int Id, int Level, bool Passive)> skills)
