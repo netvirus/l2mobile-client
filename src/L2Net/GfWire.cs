@@ -1,0 +1,253 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace L2Net;
+
+/// <summary>
+/// Hard-wired GF87 (OFF / CT2) parsers for packets whose GoD-414 schemas keep failing on Vanganth.
+/// Tries several chronicle-era item row layouts and picks the one that consumes the body cleanly.
+/// </summary>
+internal static class GfWire
+{
+    public enum ItemRowLayout { FreyaNoType1, HfTimeBeforeElem, EpilogueType1, GodUsableAppearance }
+
+    public readonly record struct ItemRow(int ObjectId, int ItemId, int Slot, long Count, int Type2, int Equipped, int BodyPart, int Enchant, int Augment, int Mana, int Change);
+
+    /// <summary>Parse ItemList (0x11) or InventoryUpdate (0x21). Returns null if no layout fits.</summary>
+    public static (List<ItemRow> Rows, ItemRowLayout Layout, string Detail)? TryParseItems(byte[] body, bool inventoryUpdate)
+    {
+        if (body.Length < 3) return null;
+        foreach (ItemRowLayout layout in Enum.GetValues<ItemRowLayout>())
+        {
+            try
+            {
+                var r = new PacketReader(body);
+                r.C(); // opcode
+                int changePlaceholder = -1;
+                int windowOrCount;
+                int count;
+                if (inventoryUpdate)
+                {
+                    count = r.H() & 0xFFFF;
+                    windowOrCount = count;
+                }
+                else
+                {
+                    windowOrCount = r.H() & 0xFFFF; // show window
+                    count = r.H() & 0xFFFF;
+                }
+                if (count < 0 || count > 400) continue;
+                var rows = new List<ItemRow>(count);
+                bool ok = true;
+                for (int i = 0; i < count; i++)
+                {
+                    int change = inventoryUpdate ? (r.H() & 0xFFFF) : changePlaceholder;
+                    if (!TryReadItemRow(r, layout, out var row)) { ok = false; break; }
+                    if (inventoryUpdate) row = row with { Change = change };
+                    // Sanity: object/item ids must look like L2 ids.
+                    if (row.ObjectId == 0 || row.ItemId <= 0 || row.ItemId > 2_000_000) { ok = false; break; }
+                    rows.Add(row);
+                }
+                if (!ok) continue;
+                // ItemList trailing restricted block: H count [=0] or H count + C mode + D*items
+                if (!inventoryUpdate)
+                {
+                    if (r.Position > body.Length) continue;
+                    if (r.Position < body.Length)
+                    {
+                        int left = body.Length - r.Position;
+                        if (left == 2) r.H();
+                        else if (left >= 3)
+                        {
+                            int blocked = r.H() & 0xFFFF;
+                            if (blocked < 0 || blocked > 200 || r.Position + 1 + blocked * 4 > body.Length) continue;
+                            r.C();
+                            for (int i = 0; i < blocked; i++) r.D();
+                        }
+                        else continue;
+                    }
+                }
+                if (r.Position != body.Length) continue;
+                return (rows, layout, $"n={rows.Count} win/cnt={windowOrCount} left=0");
+            }
+            catch (Exception)
+            {
+                // try next layout
+            }
+        }
+        return null;
+    }
+
+    private static bool TryReadItemRow(PacketReader r, ItemRowLayout layout, out ItemRow row)
+    {
+        row = default;
+        try
+        {
+            int type1 = 0;
+            if (layout == ItemRowLayout.EpilogueType1) type1 = r.H() & 0xFFFF;
+            int oid = r.D();
+            int itemId = r.D();
+            int slot = r.D();
+            long count = r.Q();
+            int type2 = r.H() & 0xFFFF;
+            int c1 = r.H() & 0xFFFF;
+            int equipped = r.H() & 0xFFFF;
+            int body = r.D();
+            int enchant = r.H() & 0xFFFF;
+            int c2 = r.H() & 0xFFFF;
+            int aug = r.D();
+            int mana = r.D();
+            int time;
+            if (layout == ItemRowLayout.HfTimeBeforeElem)
+            {
+                time = r.D();
+                r.H(); r.H(); // atk elem
+                for (int i = 0; i < 6; i++) r.H();
+                for (int i = 0; i < 3; i++) r.H();
+            }
+            else if (layout == ItemRowLayout.GodUsableAppearance)
+            {
+                time = r.D();
+                r.H(); // usable
+                r.H(); r.H();
+                for (int i = 0; i < 6; i++) r.H();
+                for (int i = 0; i < 3; i++) r.H();
+                r.D(); // appearance
+            }
+            else
+            {
+                // Freya / Epilogue: elements then time then enchant options
+                r.H(); r.H();
+                for (int i = 0; i < 6; i++) r.H();
+                time = r.D();
+                for (int i = 0; i < 3; i++) r.H();
+            }
+            _ = type1; _ = c1; _ = c2; _ = time;
+            row = new ItemRow(oid, itemId, slot, count, type2, equipped, body, enchant, aug, mana, -1);
+            return true;
+        }
+        catch (EndOfStreamException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>NpcHtmlMessage 0x19: d npcOid, S html, optional trailing dwords (item/quest/response).</summary>
+    public static (int NpcOid, string Html)? TryParseNpcHtml(byte[] body)
+    {
+        if (body.Length < 5 || body[0] != 0x19) return null;
+        foreach (int trailDwords in new[] { 2, 1, 0, 3 })
+        {
+            try
+            {
+                var r = new PacketReader(body);
+                r.C();
+                int oid = r.D();
+                string html = r.S();
+                for (int i = 0; i < trailDwords; i++)
+                {
+                    if (r.Position + 4 > body.Length) throw new EndOfStreamException();
+                    r.D();
+                }
+                if (r.Position != body.Length) continue;
+                if (oid == 0 && html.Length == 0) continue;
+                return (oid, html);
+            }
+            catch (Exception) { }
+        }
+        // Last resort: oid + string, ignore leftover (partial HTML still usable).
+        try
+        {
+            var r = new PacketReader(body);
+            r.C();
+            int oid = r.D();
+            string html = r.S();
+            if (html.Length > 0) return (oid, html);
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    public static void ApplyItemList(World world, List<ItemRow> rows, bool replace)
+    {
+        lock (world.Sync)
+        {
+            if (replace)
+            {
+                world.Inventory.Clear();
+                world.ItemRows.Clear();
+            }
+            foreach (var row in rows)
+            {
+                if (row.Change == 3)
+                {
+                    world.Inventory.Remove(row.ObjectId);
+                    world.ItemRows.Remove(row.ObjectId);
+                    continue;
+                }
+                var fields = new Dictionary<string, object>
+                {
+                    ["Object ID"] = row.ObjectId,
+                    ["Item ID"] = row.ItemId,
+                    ["Slot"] = row.Slot,
+                    ["Count"] = row.Count,
+                    ["Type2"] = row.Type2,
+                    ["Equipped"] = row.Equipped,
+                    ["Body part"] = row.BodyPart,
+                    ["Enchant"] = row.Enchant,
+                    ["Augment"] = row.Augment,
+                    ["Mana"] = row.Mana,
+                };
+                if (row.Change >= 0) fields["Change"] = row.Change;
+                world.ItemRows[row.ObjectId] = fields;
+                world.Inventory[row.ObjectId] = (row.ItemId, row.Count, row.Equipped != 0);
+            }
+        }
+    }
+
+    /// <summary>SkillList 0x5F: try CT2 (no reuse/new) then GoD (reuse + new skill trailer).</summary>
+    public static List<(int Id, int Level, bool Passive)>? TryParseSkillList(byte[] body)
+    {
+        foreach (bool withReuse in new[] { false, true })
+        {
+            try
+            {
+                var r = new PacketReader(body);
+                r.C();
+                int n = r.D();
+                if (n < 0 || n > 1000) continue;
+                var skills = new List<(int, int, bool)>(n);
+                for (int i = 0; i < n; i++)
+                {
+                    int passive = r.D();
+                    int level = r.D();
+                    int id = r.D();
+                    if (withReuse) r.D();
+                    r.C(); r.C();
+                    if (id <= 0 || id > 100_000) throw new InvalidDataException("bad skill id");
+                    skills.Add((id, level, passive != 0));
+                }
+                if (!withReuse && r.Left >= 4) r.D(); // optional New skill
+                if (r.Left != 0) continue;
+                return skills;
+            }
+            catch (Exception) { }
+        }
+        return null;
+    }
+
+    public static void ApplySkillList(World world, List<(int Id, int Level, bool Passive)> skills)
+    {
+        lock (world.Sync)
+        {
+            world.Skills.Clear();
+            world.PassiveSkills.Clear();
+            foreach (var (id, level, passive) in skills)
+            {
+                world.Skills[id] = level;
+                if (passive) world.PassiveSkills.Add(id);
+            }
+        }
+    }
+}

@@ -56,7 +56,16 @@ public partial class GameView
             return;
         }
         WindowSound(name, true);
-        if (name == "Инвентарь") Safe(() => _client!.RequestItemList());   // as the server has the bag now (a sold item must not stay worn)
+        if (name == "Инвентарь")
+        {
+            Safe(() => _client!.RequestItemList());   // as the server has the bag now (a sold item must not stay worn)
+            RefreshSoon("Инвентарь");                 // ItemList arrives async — redraw once it lands
+        }
+        if (name == "Умения")
+        {
+            Safe(() => _client!.RequestSkillList());
+            RefreshSoon("Умения");
+        }
         if (name == "Почтовый ящик" && _mailTab != 2) { _mailTab = 0; Safe(() => AskInbox()); }
         Fill(name, w);
         w.Visible = true;
@@ -94,6 +103,15 @@ public partial class GameView
         }
         if (clanSig != _clanSig && _windows.TryGetValue("Клан", out var cw) && cw.Visible) { _clanSig = clanSig; Fill("Клан", cw); }
         if (friendSig != _friendSig && _windows.TryGetValue("Друзья", out var fw) && fw.Visible) { _friendSig = friendSig; Fill("Друзья", fw); }
+        // GF87: ItemList/SkillList often land after the window was already filled empty — redraw when counts change.
+        string invSig, skillSig;
+        lock (_world.Sync)
+        {
+            invSig = _world.Inventory.Count + "|" + _world.Inventory.Count(kv => kv.Value.Equipped) + "|" + _world.ItemRows.Count;
+            skillSig = _world.Skills.Count + "|" + _world.PassiveSkills.Count;
+        }
+        if (invSig != _invSig) { _invSig = invSig; if (_windows.TryGetValue("Инвентарь", out var iw) && iw.Visible) Fill("Инвентарь", iw); }
+        if (skillSig != _skillSig) { _skillSig = skillSig; if (_windows.TryGetValue("Умения", out var skw) && skw.Visible) Fill("Умения", skw); }
         // a trainer's list of skills to learn opens the skill window on its third tab, as the client's learn window
         int learnV;
         lock (_world.Sync) learnV = _world.Learn.Version;
@@ -165,7 +183,7 @@ public partial class GameView
     }
 
     private int _mailArrivedSeen = -1, _mailSentSeen = -1;
-    private string _clanSig = "", _friendSig = "";
+    private string _clanSig = "", _friendSig = "", _invSig = "", _skillSig = "";
 
     /// <summary>The whole interface in the new language at once: client tables reloaded, names of NPC and items,
     /// windows and the HUD built again. NPC dialogs come from the server in the login language.</summary>

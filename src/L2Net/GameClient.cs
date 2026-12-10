@@ -490,6 +490,51 @@ public sealed class GameClient : IDisposable
         if (body[0] == 0xA6) { try { World.OnTutorial(body); return; } catch (Exception) { } }   // TutorialShowHtml: .premium and the other voiced commands' windows
         if (body[0] == 0xF3) { try { World.OnConfirmDlg(body); return; } catch (Exception e) { World.AttackLog?.Invoke($"confirm fail {e.Message} raw={Convert.ToHexString(body)}"); } }
         if (body[0] == 0x62) { try { World.OnSystemMessage(body); return; } catch (Exception e) { World.AttackLog?.Invoke($"sysmsg fail {e.Message} raw={Convert.ToHexString(body)}"); } }
+        // GF87: ItemList / InventoryUpdate / NpcHtml — try chronicle layouts before GoD schema.
+        if (IsGf87 && body[0] is 0x11 or 0x21)
+        {
+            try
+            {
+                if (GfWire.TryParseItems(body, inventoryUpdate: body[0] == 0x21) is { } parsed)
+                {
+                    GfWire.ApplyItemList(World, parsed.Rows, replace: body[0] == 0x11);
+                    World.DebugLog?.Invoke($"GF {((body[0] == 0x11) ? "ItemList" : "InvUpd")} layout={parsed.Layout} {parsed.Detail}");
+                    PacketReceived?.Invoke(new Packet { Opcode = $"0x{body[0]:X2}", Name = body[0] == 0x11 ? "ItemList" : "InventoryUpdate", Ok = true, Raw = body }, body);
+                    return;
+                }
+                World.DebugLog?.Invoke($"GF ItemList/InvUpd no layout fit len={body.Length} hex={Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 64)))}");
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF ItemList fail {e.Message}"); }
+        }
+        if (IsGf87 && body[0] == 0x19)
+        {
+            try
+            {
+                if (GfWire.TryParseNpcHtml(body) is { } html)
+                {
+                    lock (World.Sync) World.Dialog = (html.NpcOid, html.Html, World.Dialog.Version + 1);
+                    World.DebugLog?.Invoke($"GF NpcHtml npc={html.NpcOid} htmlLen={html.Html.Length}");
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x19", Name = "NpcHtmlMessage", Ok = true, Raw = body }, body);
+                    return;
+                }
+                World.DebugLog?.Invoke($"GF NpcHtml no fit len={body.Length} hex={Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 48)))}");
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF NpcHtml fail {e.Message}"); }
+        }
+        if (IsGf87 && body[0] == 0x5F)
+        {
+            try
+            {
+                if (GfWire.TryParseSkillList(body) is { } skills)
+                {
+                    GfWire.ApplySkillList(World, skills);
+                    World.DebugLog?.Invoke($"GF SkillList n={skills.Count}");
+                    PacketReceived?.Invoke(new Packet { Opcode = "0x5F", Name = "SkillList", Ok = true, Raw = body }, body);
+                    return;
+                }
+            }
+            catch (Exception e) { World.DebugLog?.Invoke($"GF SkillList fail {e.Message}"); }
+        }
         if (body[0] == 0x21) World.AttackLog?.Invoke($"{DateTime.Now:HH:mm:ss.fff} invupd raw={Convert.ToHexString(body)}");
         if (body[0] is 0xA2 or 0xBF or 0xE1 && body.Length >= 7) { try { World.OnStoreMsg(body, 1); return; } catch (Exception) { } }
         if (body.Length >= 9 && body[0] == 0xFE && body[1] == 0x80 && body[2] == 0x00) { try { World.OnStoreMsg(body, 3); return; } catch (Exception) { } }
