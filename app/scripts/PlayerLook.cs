@@ -312,50 +312,32 @@ void fragment() {
 }",
     };
 
-    /// <summary>Soft additive shell around the whole weapon so high enchants read even when tip-axis mapping misses.</summary>
-    private static Shader ShellShader => _shellShader ??= new Shader
-    {
-        Code = @"
-shader_type spatial;
-render_mode unshaded, blend_add, cull_front, depth_draw_never, shadows_disabled;
-uniform vec4 glow : source_color;
-uniform float width = 0.02;
-uniform float strength = 1.0;
-void vertex() { VERTEX += NORMAL * width; }
-void fragment() {
-    float pulse = 0.75 + 0.25 * sin(TIME * 2.8);
-    ALBEDO = glow.rgb * pulse * strength;
-    ALPHA = clamp(glow.a * pulse * 0.55, 0.0, 0.85);
-}",
-    };
-    private static Shader? _shellShader;
-
-    /// <summary>Weapon enchant tint by level (crystal hues). Alpha high enough to read in world and inventory doll.</summary>
+    /// <summary>Weapon enchant tint by level (crystal hues). Kept modest so the mesh stays readable.</summary>
     private static readonly Color[] EnchantColors =
     {
-        new(0.15f, 0.35f, 1.00f),   // +1 blue
-        new(0.20f, 0.50f, 1.00f),
-        new(0.25f, 0.70f, 1.00f),
-        new(0.25f, 0.90f, 1.00f),   // +4 cyan
-        new(0.20f, 1.00f, 0.70f),
-        new(0.30f, 1.00f, 0.30f),   // +6 green
-        new(0.70f, 1.00f, 0.20f),
-        new(1.00f, 0.95f, 0.20f),   // +8 yellow
-        new(1.00f, 0.65f, 0.15f),
-        new(1.00f, 0.25f, 0.15f),   // +10 red
-        new(1.00f, 0.15f, 0.40f),
-        new(1.00f, 0.20f, 0.85f),   // +12 magenta
-        new(0.75f, 0.25f, 1.00f),
-        new(0.50f, 0.20f, 1.00f),
+        new(0.25f, 0.45f, 1.00f),   // +1 blue
+        new(0.30f, 0.55f, 1.00f),
+        new(0.35f, 0.70f, 1.00f),
+        new(0.35f, 0.85f, 1.00f),   // +4 cyan
+        new(0.30f, 1.00f, 0.75f),
+        new(0.35f, 1.00f, 0.40f),   // +6 green
+        new(0.70f, 1.00f, 0.30f),
+        new(1.00f, 0.95f, 0.30f),   // +8 yellow
+        new(1.00f, 0.70f, 0.25f),
+        new(1.00f, 0.35f, 0.25f),   // +10 red
+        new(1.00f, 0.25f, 0.45f),
+        new(1.00f, 0.35f, 0.85f),   // +12 magenta
+        new(0.75f, 0.35f, 1.00f),
+        new(0.55f, 0.30f, 1.00f),
         new(1.00f, 1.00f, 1.00f),   // +15 white
-        new(1.00f, 0.85f, 0.35f),   // +16+ gold
+        new(1.00f, 0.88f, 0.45f),   // +16+ gold
     };
 
     public static Color? EnchantColor(int enchant)
     {
         if (enchant <= 0) return null;
         var c = EnchantColors[Math.Min(enchant, EnchantColors.Length) - 1];
-        c.A = Math.Clamp(0.7f + enchant * 0.015f, 0.7f, 0.95f);
+        c.A = Math.Clamp(0.4f + enchant * 0.02f, 0.4f, 0.75f);
         return c;
     }
 
@@ -370,53 +352,26 @@ void fragment() {
             if (scene is null || !GodotObject.IsInstanceValid(attach)) return;
             var weapon = scene.Instantiate<Node3D>();
             attach.AddChild(weapon);
-            if (EnchantColor(enchant) is { } c)
-                ApplyWeaponEnchantGlow(weapon, c, enchant);
-        });
-    }
-
-    private static void ApplyWeaponEnchantGlow(Node3D weapon, Color c, int enchant)
-    {
-        float strength = Math.Clamp(1.05f + enchant * 0.055f, 1.05f, 2.2f);
-        // Soft point light so the tint reads even if mesh overlays fail on some imports.
-        weapon.AddChild(new OmniLight3D
-        {
-            LightColor = new Color(c.R, c.G, c.B),
-            LightEnergy = Math.Clamp(0.35f + enchant * 0.04f, 0.35f, 1.1f),
-            OmniRange = Math.Clamp(0.9f + enchant * 0.03f, 0.9f, 1.6f),
-            ShadowEnabled = false,
-            Position = new Vector3(0, 0.4f, 0),
-        });
-        foreach (var mi in NpcModels.FindAll<MeshInstance3D>(weapon))
-        {
-            if (mi.Mesh is null) continue;
-            var box = mi.GetAabb();
-            int axis = 0;
-            float size = box.Size.X, from = box.Position.X;
-            if (box.Size.Y >= size) { axis = 1; size = box.Size.Y; from = box.Position.Y; }
-            if (box.Size.Z > size) { axis = 2; size = box.Size.Z; from = box.Position.Z; }
-            if (size >= 0.01f)
+            if (EnchantColor(enchant) is not { } c) return;
+            // Snapshot first: FindAll is lazy and must not see children we add (shells used to recurse forever → freeze).
+            foreach (var mi in NpcModels.FindAll<MeshInstance3D>(weapon).ToList())
             {
-                var tip = new ShaderMaterial { Shader = BladeShader };
-                tip.SetShaderParameter("glow", c);
-                tip.SetShaderParameter("axis", axis);
-                tip.SetShaderParameter("from_v", from + size * 0.35f);
-                tip.SetShaderParameter("to_v", from + size * 0.99f);
-                tip.SetShaderParameter("strength", strength);
-                mi.MaterialOverlay = tip;
+                if (mi.Mesh is null) continue;
+                var box = mi.GetAabb();
+                int axis = 0;
+                float size = box.Size.X, from = box.Position.X;
+                if (box.Size.Y >= size) { axis = 1; size = box.Size.Y; from = box.Position.Y; }
+                if (box.Size.Z > size) { axis = 2; size = box.Size.Z; from = box.Position.Z; }
+                if (size < 0.01f) continue;
+                var glow = new ShaderMaterial { Shader = BladeShader };
+                glow.SetShaderParameter("glow", c);
+                glow.SetShaderParameter("axis", axis);
+                glow.SetShaderParameter("from_v", from + size * 0.28f);
+                glow.SetShaderParameter("to_v", from + size * 0.95f);
+                glow.SetShaderParameter("strength", Math.Clamp(0.7f + enchant * 0.045f, 0.7f, 1.5f));
+                mi.MaterialOverlay = glow;
             }
-            // Front-face-culled shell: visible aura around the whole weapon (poles included).
-            var shellMat = new ShaderMaterial { Shader = ShellShader };
-            shellMat.SetShaderParameter("glow", c);
-            shellMat.SetShaderParameter("width", Math.Clamp(0.012f + enchant * 0.0012f, 0.012f, 0.035f));
-            shellMat.SetShaderParameter("strength", Math.Clamp(0.7f + enchant * 0.04f, 0.7f, 1.5f));
-            mi.AddChild(new MeshInstance3D
-            {
-                Mesh = mi.Mesh,
-                MaterialOverride = shellMat,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-            });
-        }
+        });
     }
 }
 
