@@ -2321,8 +2321,20 @@ public partial class GameView
                 case "a" when !close: sb.Append($"\u0001{Link(Attr("action"))}\u0002"); break;
                 case "a": sb.Append("\u0003"); break;
                 case "button" when !close:
-                    sb.Append($"\n\u0001{Link(Attr("action"))}\u0002{Attr("value")}\u0003\n");
+                {
+                    // Offline buffer uses value="" + fore=icon.skillN (icon-only). Keep action; label from value or icon.
+                    string value = Attr("value"), fore = Attr("fore"), back = Attr("back");
+                    string label = value;
+                    if (label.Length == 0)
+                    {
+                        string icon = fore.Length > 0 ? fore : back;
+                        // icon.skill1234 → "1234" as hint; FillHtml can still show "…"
+                        int dot = icon.LastIndexOf('.');
+                        label = dot >= 0 && icon.Length > dot + 1 ? icon[(dot + 1)..] : (icon.Length > 0 ? icon : "…");
+                    }
+                    sb.Append($"\n\u0001{Link(Attr("action"))}\u0002{label}\u0003\n");
                     break;
+                }
                 case "edit" when !close:
                 case "multiedit" when !close:
                 {

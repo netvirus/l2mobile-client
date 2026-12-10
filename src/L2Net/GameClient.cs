@@ -118,7 +118,8 @@ public sealed class GameClient : IDisposable
     {
         Login = login;
         Account = account;
-        _tcp = new TcpClient { ReceiveTimeout = 30000, SendTimeout = 15000, NoDelay = true };
+        // Short SendTimeout: a bad C→S packet must not freeze the Godot main thread for 15s on Write.
+        _tcp = new TcpClient { ReceiveTimeout = 30000, SendTimeout = 3000, NoDelay = true };
         _tcp.Connect(host, port);
         _stream = _tcp.GetStream();
     }
@@ -512,7 +513,19 @@ public sealed class GameClient : IDisposable
                     PacketReceived?.Invoke(new Packet { Opcode = $"0x{body[0]:X2}", Name = body[0] == 0x11 ? "ItemList" : "InventoryUpdate", Ok = true, Raw = body }, body);
                     return;
                 }
-                World.DebugLog?.Invoke($"GF ItemList/InvUpd no layout fit len={body.Length} hex={Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 64)))}");
+                // Do NOT fall through to GoD schema — partial decode clears the bag to (0/80).
+                string hex = Convert.ToHexString(body.AsSpan(0, Math.Min(body.Length, 64)));
+                World.DebugLog?.Invoke($"GF ItemList/InvUpd no layout fit len={body.Length} hex={hex}");
+                if (body[0] == 0x11)
+                {
+                    lock (World.Sync)
+                    {
+                        World.Chat.Add(new ChatLine(DateTime.Now, -1, "", $"[GF] ItemList sin layout len={body.Length} — mirá packets.log", "#ff7c7c"));
+                        if (World.Chat.Count > 200) { World.Chat.RemoveAt(0); World.ChatRemoved++; }
+                    }
+                }
+                PacketReceived?.Invoke(new Packet { Opcode = $"0x{body[0]:X2}", Name = body[0] == 0x11 ? "ItemList" : "InventoryUpdate", Ok = false, Error = "gf layout miss", Raw = body }, body);
+                return;
             }
             catch (Exception e) { World.DebugLog?.Invoke($"GF ItemList fail {e.Message}"); }
         }

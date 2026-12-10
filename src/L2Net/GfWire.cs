@@ -14,10 +14,12 @@ internal static class GfWire
 
     public readonly record struct ItemRow(int ObjectId, int ItemId, int Slot, long Count, int Type2, int Equipped, int BodyPart, int Enchant, int Augment, int Mana, int Change);
 
-    /// <summary>Parse ItemList (0x11) or InventoryUpdate (0x21). Returns null if no layout fits.</summary>
+    /// <summary>Parse ItemList (0x11) or InventoryUpdate (0x21). Picks the layout that yields the most valid rows
+    /// with little leftover (OFF trailers vary; exact left=0 was too strict and dropped real bags).</summary>
     public static (List<ItemRow> Rows, ItemRowLayout Layout, string Detail)? TryParseItems(byte[] body, bool inventoryUpdate)
     {
         if (body.Length < 3) return null;
+        (List<ItemRow> Rows, ItemRowLayout Layout, string Detail, int Score)? best = null;
         foreach (ItemRowLayout layout in Enum.GetValues<ItemRowLayout>())
         {
             try
@@ -49,34 +51,38 @@ internal static class GfWire
                     if (row.ObjectId == 0 || row.ItemId <= 0 || row.ItemId > 2_000_000) { ok = false; break; }
                     rows.Add(row);
                 }
-                if (!ok) continue;
+                if (!ok || rows.Count == 0 && count != 0) continue;
                 // ItemList trailing restricted block: H count [=0] or H count + C mode + D*items
-                if (!inventoryUpdate)
+                if (!inventoryUpdate && r.Position < body.Length)
                 {
-                    if (r.Position > body.Length) continue;
-                    if (r.Position < body.Length)
+                    int left = body.Length - r.Position;
+                    if (left == 2) r.H();
+                    else if (left >= 3)
                     {
-                        int left = body.Length - r.Position;
-                        if (left == 2) r.H();
-                        else if (left >= 3)
+                        int at = r.Position;
+                        int blocked = r.H() & 0xFFFF;
+                        if (blocked >= 0 && blocked <= 200 && r.Position + 1 + blocked * 4 <= body.Length)
                         {
-                            int blocked = r.H() & 0xFFFF;
-                            if (blocked < 0 || blocked > 200 || r.Position + 1 + blocked * 4 > body.Length) continue;
                             r.C();
                             for (int i = 0; i < blocked; i++) r.D();
                         }
-                        else continue;
+                        else r.Position = at; // leave leftover; score will prefer cleaner fits
                     }
                 }
-                if (r.Position != body.Length) continue;
-                return (rows, layout, $"n={rows.Count} win/cnt={windowOrCount} left=0");
+                int leftover = body.Length - r.Position;
+                if (leftover < 0 || leftover > 32) continue;
+                // Prefer: all rows + little leftover. Exact consume still wins.
+                int score = rows.Count * 1000 - leftover * 10 + (leftover == 0 ? 50 : 0);
+                var detail = $"n={rows.Count}/{count} win/cnt={windowOrCount} left={leftover}";
+                if (best is null || score > best.Value.Score)
+                    best = (rows, layout, detail, score);
             }
             catch (Exception)
             {
                 // try next layout
             }
         }
-        return null;
+        return best is { } b ? (b.Rows, b.Layout, b.Detail) : null;
     }
 
     private static bool TryReadItemRow(PacketReader r, ItemRowLayout layout, out ItemRow row)

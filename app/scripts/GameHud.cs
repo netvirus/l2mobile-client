@@ -432,19 +432,36 @@ public partial class GameView
         {
             int space = text.IndexOf(' ');
             string to = space > 1 ? text[1..space] : "", body = space > 1 ? text[(space + 1)..].Trim() : "";
-            if (to.Length > 0 && body.Length > 0) Safe(() => _client!.Tell(to, body));
+            if (to.Length > 0 && body.Length > 0)
+            {
+                string tTo = to, tBody = body;
+                System.Threading.Tasks.Task.Run(() => { try { _client?.Tell(tTo, tBody); } catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); } });
+            }
             return;
         }
         int? prefixed = text[0] switch { '!' => 1, '#' => 3, '@' => 4, '+' => 8, '$' => 9, '%' => 17, _ => null };
         if (prefixed is { } type)
         {
             string body = text[1..].Trim();
-            if (body.Length > 0) Safe(() => _client!.Say(body, type));
+            if (body.Length > 0)
+            {
+                string tBody = body; int tType = type;
+                System.Threading.Tasks.Task.Run(() => { try { _client?.Say(tBody, tType); } catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); } });
+            }
             return;
         }
         int channel = _chatFilter switch { 1 => 8, 2 => 3, 3 => 4, 4 => 9, _ => 0 };
-        Safe(() => _client!.Say(text, channel));
+        // Off main thread: TcpClient.Write can block up to SendTimeout and freeze the whole UI.
+        string sendText = text;
+        int sendCh = channel;
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try { _client?.Say(sendText, sendCh); }
+            catch (Exception e) { CallDeferred(nameof(ShowChatSendError), e.Message); }
+        });
     }
+
+    private void ShowChatSendError(string message) => ShowNotice("Chat: " + message);
 
     /// <summary>Chat types shown on the selected tab (Say2: 0 all, 1 shout, 2 tell, 3 party, 4 clan, 8 trade, 9 alliance).</summary>
     private bool ChatVisible(int type) => type == 2 || _chatFilter switch   // a private message is seen on every tab
@@ -497,6 +514,8 @@ public partial class GameView
                         }
                 }
             }
+            // One-shot breadcrumb: if #34 still shows, path/count tells us the table never loaded.
+            World.DebugLog?.Invoke($"sysmsg table path={path} exists={File.Exists(path)} count={_sysMsgs.Count} assetsRoot={Assets.Root}");
         }
         string Arg(object a) => a switch
         {

@@ -75,16 +75,13 @@ public partial class GameView : Node3D
     private static string? InitWatch()
     {
         string? path = System.Environment.GetEnvironmentVariable("L2_WATCH");
-        if (path is null && OS.GetName() == "Android")
-        {
-            // rare packet notes (layout mismatches, tutorial windows) in the app's folder: adb run-as ... cat files/packets.log
-            string log = ProjectSettings.GlobalizePath("user://packets.log");
-            World.DebugLog = line => { try { System.IO.File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss ") + line + System.Environment.NewLine); } catch { } };
-        }
+        // Always log GF wire diagnostics on PC+Android (editor had no L2_WATCH → silent ItemList failures).
+        string log = path is not null
+            ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, "packets.log")
+            : ProjectSettings.GlobalizePath("user://packets.log");
+        World.DebugLog = line => { try { System.IO.File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss ") + line + System.Environment.NewLine); } catch { } };
         if (path is not null)
         {
-            string log = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, "packets.log");
-            World.DebugLog = line => { try { System.IO.File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss ") + line + System.Environment.NewLine); } catch { } };
             string attacks = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, "attacks.log");
             World.AttackLog = line => { try { System.IO.File.AppendAllText(attacks, line + System.Environment.NewLine); } catch { } };
         }
@@ -341,7 +338,7 @@ public partial class GameView : Node3D
         }
         // Desktop check: L2_FAKESESS=a,b,c shows the window buttons of several characters (the first one active).
         if (System.Environment.GetEnvironmentVariable("L2_FAKESESS") is { Length: > 0 } fakeSess) SetSessions(fakeSess.Split(',').ToList(), 0);
-        ShowNotice(_geo is null ? "Геоданных нет на телефоне: земля ровная." : "");
+        ShowNotice(_geo is null ? Lang.T("Геоданных нет на телефоне: земля ровная.") : "");
     }
 
     // ------------------------------------------------------------------ several game windows (characters) in one client
