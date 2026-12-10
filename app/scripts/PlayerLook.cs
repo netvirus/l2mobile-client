@@ -291,52 +291,53 @@ public static class PlayerLook
     {
         Code = @"
 shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_opaque;
 uniform vec4 glow : source_color;
-uniform float from_x;
-uniform float to_x;
+uniform float from_v;
+uniform float to_v;
+uniform int axis = 0;
 uniform float strength = 1.0;
 varying float along;
-void vertex() { along = VERTEX.x; }
+void vertex() {
+    // Polearms are long on Y; swords often on X/Z — pick the mesh's long axis in C#.
+    along = axis == 1 ? VERTEX.y : (axis == 2 ? VERTEX.z : VERTEX.x);
+}
 void fragment() {
-    // Soft heated-metal rim on the blade tip only — not a solid neon slab over the whole head.
-    float blade = smoothstep(from_x, to_x, along);
-    blade *= blade; // tighter tip falloff
-    float pulse = 0.82 + 0.18 * sin(TIME * 2.4 + along * 0.5);
-    float rim = pow(clamp(1.0 - abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.2);
-    float light = blade * pulse * strength * (0.25 + rim * 0.9);
+    float blade = smoothstep(from_v, to_v, along);
+    float pulse = 0.72 + 0.28 * sin(TIME * 3.0 + along * 0.55);
+    float rim = pow(clamp(1.0 - abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.35);
+    float light = blade * pulse * strength * (0.5 + rim);
     ALBEDO = glow.rgb * light;
-    ALPHA = glow.a * blade * (0.35 + rim * 0.55);
+    ALPHA = clamp(glow.a * blade * (0.6 + rim * 0.35), 0.0, 0.95);
 }",
     };
 
-    /// <summary>Weapon enchant tint by level (PC-client-ish crystal hues). Kept translucent so the mesh stays readable.</summary>
+    /// <summary>Weapon enchant tint by level (crystal hues). Alpha high enough to read in world and inventory doll.</summary>
     private static readonly Color[] EnchantColors =
     {
-        new(0.25f, 0.45f, 1.00f),   // +1 blue
-        new(0.30f, 0.55f, 1.00f),   // +2
-        new(0.35f, 0.70f, 1.00f),   // +3
-        new(0.35f, 0.85f, 1.00f),   // +4 cyan
-        new(0.30f, 1.00f, 0.75f),   // +5
-        new(0.35f, 1.00f, 0.40f),   // +6 green
-        new(0.70f, 1.00f, 0.30f),   // +7
-        new(1.00f, 0.95f, 0.30f),   // +8 yellow
-        new(1.00f, 0.70f, 0.25f),   // +9
-        new(1.00f, 0.35f, 0.25f),   // +10 red
-        new(1.00f, 0.25f, 0.45f),   // +11
-        new(1.00f, 0.35f, 0.85f),   // +12 magenta (soft)
-        new(0.75f, 0.35f, 1.00f),   // +13
-        new(0.55f, 0.30f, 1.00f),   // +14
+        new(0.15f, 0.35f, 1.00f),   // +1 blue
+        new(0.20f, 0.50f, 1.00f),
+        new(0.25f, 0.70f, 1.00f),
+        new(0.25f, 0.90f, 1.00f),   // +4 cyan
+        new(0.20f, 1.00f, 0.70f),
+        new(0.30f, 1.00f, 0.30f),   // +6 green
+        new(0.70f, 1.00f, 0.20f),
+        new(1.00f, 0.95f, 0.20f),   // +8 yellow
+        new(1.00f, 0.65f, 0.15f),
+        new(1.00f, 0.25f, 0.15f),   // +10 red
+        new(1.00f, 0.15f, 0.40f),
+        new(1.00f, 0.20f, 0.85f),   // +12 magenta
+        new(0.75f, 0.25f, 1.00f),
+        new(0.50f, 0.20f, 1.00f),
         new(1.00f, 1.00f, 1.00f),   // +15 white
-        new(1.00f, 0.88f, 0.45f),   // +16+ gold
+        new(1.00f, 0.85f, 0.35f),   // +16+ gold
     };
 
     public static Color? EnchantColor(int enchant)
     {
         if (enchant <= 0) return null;
         var c = EnchantColors[Math.Min(enchant, EnchantColors.Length) - 1];
-        // Keep alpha modest: high enchants used to paint an opaque neon blob over the weapon.
-        c.A = Math.Clamp(0.28f + enchant * 0.015f, 0.28f, 0.55f);
+        c.A = Math.Clamp(0.7f + enchant * 0.015f, 0.7f, 0.95f);
         return c;
     }
 
@@ -355,13 +356,20 @@ void fragment() {
             {
                 foreach (var mi in NpcModels.FindAll<MeshInstance3D>(weapon))
                 {
-                    // Glow only the tip of the mesh (blade / spear head), not a solid slab over the whole weapon.
                     var box = mi.GetAabb();
+                    // Longest local axis = shaft/blade (poles → Y, many 1HS → X/Z).
+                    int axis = 0;
+                    float size = box.Size.X, from = box.Position.X;
+                    if (box.Size.Y >= size) { axis = 1; size = box.Size.Y; from = box.Position.Y; }
+                    if (box.Size.Z > size) { axis = 2; size = box.Size.Z; from = box.Position.Z; }
+                    if (size < 0.01f) continue;
                     var glow = new ShaderMaterial { Shader = BladeShader };
                     glow.SetShaderParameter("glow", c);
-                    glow.SetShaderParameter("from_x", box.Position.X + box.Size.X * 0.55f);
-                    glow.SetShaderParameter("to_x", box.Position.X + box.Size.X * 0.92f);
-                    glow.SetShaderParameter("strength", Math.Clamp(0.45f + enchant * 0.035f, 0.45f, 1.05f));
+                    glow.SetShaderParameter("axis", axis);
+                    // Tip ~55% of the long axis so spears/swords both show a clear heated band.
+                    glow.SetShaderParameter("from_v", from + size * 0.45f);
+                    glow.SetShaderParameter("to_v", from + size * 0.98f);
+                    glow.SetShaderParameter("strength", Math.Clamp(1.0f + enchant * 0.05f, 1.0f, 2.0f));
                     mi.MaterialOverlay = glow;
                 }
             }

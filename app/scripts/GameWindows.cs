@@ -19,7 +19,7 @@ public partial class GameView
 	{
 		["My teleports"] = new Vector2(440, 360),
 		["Party matching"] = new Vector2(520, 380),
-		["Status"] = new(342, 540), ["Inventory"] = new(640, 448), ["Actions"] = new(330, 446), ["Skills"] = new(330, 560), ["Learn skill"] = new(360, 470), ["Skill improvement"] = new(470, 470),
+		["Status"] = new(342, 540), ["Inventory"] = new(680, 460), ["Actions"] = new(330, 446), ["Skills"] = new(330, 560), ["Learn skill"] = new(360, 470), ["Skill improvement"] = new(470, 470),
 		["Quest"] = new(280, 340), ["Clan"] = new(440, 470), ["Map"] = new(400, 430), ["Macro"] = new(290, 300),
 		["Mailbox"] = new(480, 400), ["Options"] = new(540, 380), ["Friends"] = new(300, 360), ["Augmentation"] = new(340, 420), ["Auto-hunt"] = new(360, 500),
 	};
@@ -391,15 +391,20 @@ public partial class GameView
 	/// <summary>The bag shown in "auto order" (the button at the top right of the inventory).</summary>
 	private bool _inventorySorted;
 
+	// Classic GF paperdoll: armor column left of the char, jewels right, weapon+shield under the portrait.
 	private static readonly (long Mask, string Name)[] DollLeft =
 	{
 		(0x40, "Helmet"), (0x400 | 0x8000 | 0x20000, "Armor"), (0x800, "Pants"), (0x200, "Gloves"), (0x1000, "Boots"),
-		(0x1, "Underwear"), (0x2000, "Cloak"), (0x10000000, "Belt"), (0x80 | 0x4000, "Weapon"),
+		(0x1, "Underwear"), (0x2000, "Cloak"), (0x10000000, "Belt"),
 	};
 	private static readonly (long Mask, string Name)[] DollRight =
 	{
 		(0x10000 | 0x40000 | 0x80000, "Accessory"), (0x6, "Earring"), (0x6, "Earring"), (0x8, "Necklace"), (0x30, "Ring"),
-		(0x30, "Ring"), (0x200000, "Bracelet"), (0x100, "Shield"),
+		(0x30, "Ring"), (0x200000, "Bracelet"),
+	};
+	private static readonly (long Mask, string Name)[] DollHands =
+	{
+		(0x80 | 0x4000, "Weapon"), (0x100, "Shield"),
 	};
 
 	/// <summary>Takes a worn item off by its slot mask. Two rings (or earrings) are told apart only by the slot, which the bag list does
@@ -425,59 +430,57 @@ public partial class GameView
 				.Select(kv => $"{_world.Inventory[kv.Key].Item}\t{Names.Item(_world.Inventory[kv.Key].Item)}\t" + string.Join(" ", kv.Value.Select(f => $"{f.Key}={f.Value}")));
 			System.IO.File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(watch)!, "equipped.txt"), lines);
 		}
-		// Paperdoll | bag: tighter classic proportions (8-col bag, less empty chrome than the wide 10-col grid).
-		const int bagCols = 8;
-		const float slotSize = 40f;
+		// Classic GF paperdoll | bag: armor left, portrait+weapon center, jewels right, then bag.
+		const int bagCols = 9;
+		const float slotSize = 38f;
 		var row = new HBoxContainer();
-		row.AddThemeConstantOverride("separation", 8);
+		row.AddThemeConstantOverride("separation", 6);
 		w.Body.AddChild(row);
 		var equipped = _world.ItemRows.Where(kv => _world.Inventory.TryGetValue(kv.Key, out var it) && it.Equipped).ToList();
 		var used = new HashSet<int>();
 		var pairSeen = new Dictionary<long, int>();
+		DragSlot MakeSlot((long Mask, string Name) slot)
+		{
+			var (mask, slotName) = slot;
+			// two cells of one kind (rings 0x30, earrings 0x6): the first takes off the right one, the second the left one - the
+			// server takes off the first it finds for a mask with both bits, so the second ring never came off
+			long takeOff = mask;
+			if (mask is 0x30 or 0x6)
+			{
+				int seen = pairSeen.GetValueOrDefault(mask);
+				pairSeen[mask] = seen + 1;
+				long low = mask & -mask;
+				takeOff = seen == 0 ? low : mask & ~low;
+			}
+			var hit = equipped.FirstOrDefault(kv => !used.Contains(kv.Key) && ((L2Net.Protocol.AsLong(kv.Value.GetValueOrDefault("Body part")) ?? 0) & mask) != 0);
+			DragSlot cell;
+			if (hit.Value is not null)
+			{
+				used.Add(hit.Key);
+				int oid = hit.Key, itemId = _world.Inventory[oid].Item;
+				long bodyPart = L2Net.Protocol.AsLong(hit.Value.GetValueOrDefault("Body part")) ?? 0;
+				cell = (DragSlot)L2Ui.Slot(ItemIcon(itemId), Enchant(oid), () => { UnequipWorn(oid, mask is 0x30 or 0x6 ? takeOff : bodyPart, mask is 0x30 or 0x6 ? mask & ~takeOff : 0); RefreshSoon("Inventory"); }, slotSize, ItemTooltip(oid),
+					new ShortcutDrag { Type = 1, Id = oid });
+				WithGrade(cell, itemId);
+			}
+			else cell = (DragSlot)L2Ui.Slot(null, "", null, slotSize, slotName);
+			cell.Accepts = d => d.Type == 1 && d.FromSlot < 0;
+			cell.Dropped = d => { Safe(() => _client!.UseItem(d.Id)); RefreshSoon("Inventory"); };
+			return cell;
+		}
 		VBoxContainer Column((long Mask, string Name)[] slots)
 		{
 			var col = new VBoxContainer();
-			col.AddThemeConstantOverride("separation", 2);
-			foreach (var (mask, slotName) in slots)
-			{
-				// two cells of one kind (rings 0x30, earrings 0x6): the first takes off the right one, the second the left one - the
-				// server takes off the first it finds for a mask with both bits, so the second ring never came off
-				long takeOff = mask;
-				if (mask is 0x30 or 0x6)
-				{
-					int seen = pairSeen.GetValueOrDefault(mask);
-					pairSeen[mask] = seen + 1;
-					long low = mask & -mask;
-					takeOff = seen == 0 ? low : mask & ~low;
-				}
-				var hit = equipped.FirstOrDefault(kv => !used.Contains(kv.Key) && ((L2Net.Protocol.AsLong(kv.Value.GetValueOrDefault("Body part")) ?? 0) & mask) != 0);
-				DragSlot cell;
-				if (hit.Value is not null)
-				{
-					used.Add(hit.Key);
-					int oid = hit.Key, itemId = _world.Inventory[oid].Item;
-					long bodyPart = L2Net.Protocol.AsLong(hit.Value.GetValueOrDefault("Body part")) ?? 0;
-					// a click takes the item off, as in the client
-					// worn things go onto the shortcut bar too (weapon swap, as in the client)
-					cell = (DragSlot)L2Ui.Slot(ItemIcon(itemId), Enchant(oid), () => { UnequipWorn(oid, mask is 0x30 or 0x6 ? takeOff : bodyPart, mask is 0x30 or 0x6 ? mask & ~takeOff : 0); RefreshSoon("Inventory"); }, slotSize, ItemTooltip(oid),
-						new ShortcutDrag { Type = 1, Id = oid });
-				}
-				else cell = (DragSlot)L2Ui.Slot(null, "", null, slotSize, slotName);
-				if (hit.Value is not null) WithGrade(cell, _world.Inventory[hit.Key].Item);
-				// an item dragged from the bag onto the doll is put on (the server picks the slot)
-				cell.Accepts = d => d.Type == 1 && d.FromSlot < 0;
-				cell.Dropped = d => { Safe(() => _client!.UseItem(d.Id)); RefreshSoon("Inventory"); };
-				col.AddChild(cell);
-			}
+			col.AddThemeConstantOverride("separation", 3);
+			foreach (var slot in slots) col.AddChild(MakeSlot(slot));
 			return col;
 		}
 		row.AddChild(Column(DollLeft));
-		// the middle of the GoD paper doll: tattoos on top, the character, then the talisman bracelet and its six
-		// talisman cells (as many open as the bracelet gives: UserInfo "Talisman slots")
-		var middle = new VBoxContainer();
+		// Middle: henna row, animated portrait, weapon+shield under the char (PC client disposition).
+		var middle = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkBegin };
 		middle.AddThemeConstantOverride("separation", 4);
 		row.AddChild(middle);
-		var tattoos = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End };
+		var tattoos = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
 		tattoos.AddThemeConstantOverride("separation", 2);
 		middle.AddChild(tattoos);
 		var (hennaSlots, hennas) = _world.Hennas;
@@ -487,31 +490,29 @@ public partial class GameView
 				tattoos.AddChild(L2Ui.Slot(IconFile(h.Icon), "", null, 26, $"{h.Name}\n{h.Effect}"));
 			else tattoos.AddChild(SmallSlot(i < Math.Max(3, hennaSlots) ? null : "Inventory_DF_TalismanSlot_Disable", Lang.T("Tattoo")));
 		}
-		middle.AddChild(Portrait(252));
-		var talismans = new HBoxContainer();
-		talismans.AddThemeConstantOverride("separation", 4);
-		middle.AddChild(talismans);
+		middle.AddChild(Portrait(268));
+		var hands = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+		hands.AddThemeConstantOverride("separation", 6);
+		foreach (var slot in DollHands) hands.AddChild(MakeSlot(slot));
+		middle.AddChild(hands);
+		// Talismans only when a bracelet is worn (keeps the doll readable on mobile).
 		var bracelet = equipped.FirstOrDefault(kv => ((L2Net.Protocol.AsLong(kv.Value.GetValueOrDefault("Body part")) ?? 0) & 0x100000) != 0);
-		if (bracelet.Value is not null)
-		{
-			int boid = bracelet.Key; long bpart = L2Net.Protocol.AsLong(bracelet.Value.GetValueOrDefault("Body part")) ?? 0;
-			talismans.AddChild(L2Ui.Slot(ItemIcon(_world.Inventory[boid].Item), "", () => { Safe(() => _client!.UnequipItem(bpart)); RefreshSoon("Inventory"); }, slotSize, ItemTooltip(boid)));
-		}
-		else talismans.AddChild(L2Ui.Slot(null, "", null, slotSize, Lang.T("No bracelet")));
-		var talismanGrid = new GridContainer { Columns = 3 };
-		talismanGrid.AddThemeConstantOverride("h_separation", 2);
-		talismanGrid.AddThemeConstantOverride("v_separation", 2);
-		talismans.AddChild(talismanGrid);
-		var worn = equipped.Where(kv => ((L2Net.Protocol.AsLong(kv.Value.GetValueOrDefault("Body part")) ?? 0) & 0x400000) != 0).ToList();
 		int open = bracelet.Value is null ? 0 : (int)Math.Clamp(Info("Talisman slots"), 0, 6);
-		for (int i = 0; i < 6; i++)
+		if (open > 0 || equipped.Any(kv => ((L2Net.Protocol.AsLong(kv.Value.GetValueOrDefault("Body part")) ?? 0) & 0x400000) != 0))
 		{
-			if (i < worn.Count)
+			var talismans = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+			talismans.AddThemeConstantOverride("separation", 2);
+			middle.AddChild(talismans);
+			var worn = equipped.Where(kv => ((L2Net.Protocol.AsLong(kv.Value.GetValueOrDefault("Body part")) ?? 0) & 0x400000) != 0).ToList();
+			for (int i = 0; i < Math.Max(open, worn.Count); i++)
 			{
-				int toid = worn[i].Key;
-				talismanGrid.AddChild(L2Ui.Slot(ItemIcon(_world.Inventory[toid].Item), "", () => { Safe(() => _client!.UnequipItem(0x400000)); RefreshSoon("Inventory"); }, 26, ItemTooltip(toid)));
+				if (i < worn.Count)
+				{
+					int toid = worn[i].Key;
+					talismans.AddChild(L2Ui.Slot(ItemIcon(_world.Inventory[toid].Item), "", () => { Safe(() => _client!.UnequipItem(0x400000)); RefreshSoon("Inventory"); }, 26, ItemTooltip(toid)));
+				}
+				else talismans.AddChild(SmallSlot(null, Lang.T("Talisman")));
 			}
-			else talismanGrid.AddChild(SmallSlot(i < open ? null : "Inventory_DF_TalismanSlot_Disable", Lang.T(i < open ? "Talisman" : "No bracelet")));
 		}
 		row.AddChild(Column(DollRight));
 
@@ -538,9 +539,9 @@ public partial class GameView
 		sortCell.AddChild(sort);
 		count.AddChild(sortCell);
 		count.AddChild(countLabel);
-		count.AddChild(new Control { CustomMinimumSize = new Vector2(8, 0) });
+		count.AddChild(new Control { CustomMinimumSize = new Vector2(14, 0) });
 		right.AddChild(count);
-		var tabs = new TabContainer { CustomMinimumSize = new Vector2(bagCols * (slotSize + 1) + 16, 300), SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+		var tabs = new TabContainer { CustomMinimumSize = new Vector2(bagCols * (slotSize + 1) + 16, 310), SizeFlagsVertical = Control.SizeFlags.ExpandFill };
 		right.AddChild(tabs);
 		foreach (var (title, quest) in new[] { ("Default", false), ("Quest", true) })
 		{
@@ -988,8 +989,10 @@ public partial class GameView
 		var box = new SubViewportContainer { CustomMinimumSize = new Vector2(200, height), Stretch = true };
 		var vp = new SubViewport { OwnWorld3D = true, TransparentBg = true, Size = new Vector2I(200, height), RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
 		box.AddChild(vp);
-		vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-30, 30, 0) });
-		vp.AddChild(new WorldEnvironment { Environment = new Godot.Environment { AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = Colors.White, AmbientLightEnergy = 0.6f, BackgroundMode = Godot.Environment.BGMode.ClearColor } });
+		// Brighter light so weapon enchant glow reads in the doll (additive overlays vanish under dim ambient).
+		vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35, 40, 0), LightEnergy = 1.35f });
+		vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-20, -50, 0), LightEnergy = 0.45f });
+		vp.AddChild(new WorldEnvironment { Environment = new Godot.Environment { AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = new Color(0.75f, 0.78f, 0.85f), AmbientLightEnergy = 0.85f, BackgroundMode = Godot.Environment.BGMode.ClearColor } });
 		var cam = new Camera3D { Position = new Vector3(0, 1.5f, 9.5f), Fov = 30 };
 		vp.AddChild(cam);
 		cam.LookAt(new Vector3(0, 1.45f, 0));
@@ -997,16 +1000,23 @@ public partial class GameView
 		{
 			var worn = _world.Inventory.Values.Where(i => i.Equipped).Select(i => i.Item).ToList();
 			string body = System.IO.Path.GetFileNameWithoutExtension(_meFile);
+			int enchant = MyWeaponEnchant();
 			NpcModels.GetFile(_meFile, scene =>
 			{
 				if (scene is null || !GodotObject.IsInstanceValid(vp)) return;
 				var model = scene.Instantiate<Node3D>();
 				model.Rotation = new Vector3(0, Mathf.Pi / 2, 0);   // face the camera
 				vp.AddChild(model);
-				PlayerLook.Apply(model, body, worn, MyLook(), MyWeaponEnchant());
-				var anim = new ModelAnimator(model);
-				anim.SetStance(PlayerLook.Stance(worn));
-				anim.Update(false, false, false);
+				PlayerLook.Apply(model, body, worn, MyLook(), enchant);
+				int setStage = EnchantGlow.Stage(EnchantGlow.SetEnchant(MyWornParts()));
+				EnchantGlow.Apply(model, setStage);
+				GetTree().CreateTimer(1.2).Timeout += () =>
+				{
+					if (GodotObject.IsInstanceValid(model)) EnchantGlow.Apply(model, setStage);
+				};
+				var host = new InventoryPortraitHost();
+				host.Setup(model, PlayerLook.Stance(worn));
+				vp.AddChild(host);
 			});
 		}
 		return box;
@@ -2219,8 +2229,8 @@ public partial class GameView
 			if (link.StartsWith("bypass:")) Safe(() => _client!.Bypass(SubVars(link[7..])));
 			else if (link.StartsWith("link:")) Safe(() => _client!.LinkHtml(link[5..]));
 		}
-		// markers: \u0001 link \u0002 label \u0003  |  \u0006 varName \u0007  (edit field)
-		var parts = System.Text.RegularExpressions.Regex.Split(bb, "(\u0001[^\u0002]*\u0002[^\u0003]*\u0003|\u0006[^\u0007]*\u0007)");
+		// markers: \u0001 link \u0002 label \u0003  |  \u0006 var \u0007  |  \u000E iconLeaf \u000F  (standalone <img>)
+		var parts = System.Text.RegularExpressions.Regex.Split(bb, "(\u0001[^\u0002]*\u0002[^\u0003]*\u0003|\u0006[^\u0007]*\u0007|\u000E[^\u000F]*\u000F)");
 		foreach (var part in parts)
 		{
 			if (part.Length == 0) continue;
@@ -2239,51 +2249,53 @@ public partial class GameView
 				edits[varName] = edit;
 				continue;
 			}
+			if (part[0] == '\u000E')
+			{
+				// Standalone <img src=icon.skill####> from offline-buffer HTML.
+				string iconLeaf = part[1..^1];
+				var icon = new TextureRect
+				{
+					Texture = HtmlIconTexture(iconLeaf),
+					CustomMinimumSize = new Vector2(32, 32),
+					ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+					StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+					MouseFilter = Control.MouseFilterEnum.Ignore,
+				};
+				AttachHtmlIconRow(body, icon, width);
+				continue;
+			}
 			if (part[0] == '\u0001')
 			{
 				int a = part.IndexOf('\u0002');
 				string link = part[1..a], label = part[(a + 1)..^1].Trim();
 				if (label.Length == 0) label = "…";
-				if (label[0] == '\u000B')
+				// value/fore was an icon leaf (skill0264) even without the marker — still draw the icon.
+				if (label[0] != '\u000B' && LooksLikeIconLeaf(label))
+					label = "\u000B" + HtmlIconLeaf(label.Contains('.') ? label : "icon." + label);
+				if (label.Length > 0 && label[0] == '\u000B')
 				{
-					// Icon button from HTML fore/back (offline buffer songs, etc.): 32×32 like the PC client.
 					int sep = label.IndexOf('\u000C');
 					string iconLeaf = sep < 0 ? label[1..] : label[1..sep];
 					string caption = sep < 0 ? "" : label[(sep + 1)..].Trim();
+					var tex = HtmlIconTexture(iconLeaf);
 					var iconBtn = new TextureButton
 					{
-						TextureNormal = HtmlIconTexture(iconLeaf),
+						TextureNormal = tex,
 						IgnoreTextureSize = true,
 						StretchMode = TextureButton.StretchModeEnum.KeepAspectCentered,
 						CustomMinimumSize = new Vector2(32, 32),
 						TooltipText = caption.Length > 0 ? caption : iconLeaf,
 					};
 					iconBtn.Pressed += () => Go(link);
-					var row = new HBoxContainer();
-					row.AddThemeConstantOverride("separation", 8);
-					row.AddChild(iconBtn);
-					// Pair with a preceding skill-name line (flat HTML had the name above the icon button).
-					if (caption.Length == 0 && body.GetChildCount() > 0 && body.GetChild(body.GetChildCount() - 1) is RichTextLabel prev
-						&& prev.GetParsedText().Trim() is { Length: > 0 and < 80 })
+					// Missing texture: still show a compact icon slot, never a wide "skill0264" text button.
+					if (tex is null)
 					{
-						body.RemoveChild(prev);
-						prev.CustomMinimumSize = new Vector2(Math.Max(80, width - 48), 0);
-						prev.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-						prev.GuiInput += e =>
-						{
-							if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }) Go(link);
-						};
-						row.AddChild(prev);
+						var fallback = L2Ui.Button("◆", () => Go(link), 32);
+						fallback.CustomMinimumSize = new Vector2(32, 32);
+						fallback.TooltipText = iconLeaf;
+						AttachHtmlIconRow(body, fallback, width, caption, () => Go(link));
 					}
-					else if (caption.Length > 0)
-					{
-						var cap = L2Ui.Button(caption, () => Go(link), Math.Max(80, width - 48));
-						cap.CustomMinimumSize = new Vector2(Math.Max(80, width - 48), 32);
-						cap.Alignment = HorizontalAlignment.Left;
-						cap.ClipText = true;
-						row.AddChild(cap);
-					}
-					body.AddChild(row);
+					else AttachHtmlIconRow(body, iconBtn, width, caption, () => Go(link));
 				}
 				else
 				{
@@ -2297,12 +2309,29 @@ public partial class GameView
 			}
 			string text = BalanceTags(part).Trim('\n', ' ');
 			if (text.Length == 0) continue;
+			// Bare "skill0264" / "icon.skill0264" left in text → icon, not a junk line.
+			if (LooksLikeIconLeaf(text) || LooksLikeIconLeaf(HtmlIconLeaf(text)))
+			{
+				string leaf = HtmlIconLeaf(text.Contains('.') ? text : "icon." + text);
+				if (leaf.Length > 0)
+				{
+					var icon = new TextureRect
+					{
+						Texture = HtmlIconTexture(leaf),
+						CustomMinimumSize = new Vector2(32, 32),
+						ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+						StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+						MouseFilter = Control.MouseFilterEnum.Ignore,
+					};
+					AttachHtmlIconRow(body, icon, width);
+					continue;
+				}
+			}
 			var t = new RichTextLabel { BbcodeEnabled = true, FitContent = true, CustomMinimumSize = new Vector2(width, 0) };
 			t.AddThemeColorOverride("default_color", L2Ui.Text);
 			t.AddThemeFontSizeOverride("normal_font_size", L2Ui.Font);
 			if (text.Contains('\u0004'))
 			{
-				// items of the dialog: the client's icon, then the item's name
 				foreach (var seg in System.Text.RegularExpressions.Regex.Split(text, "(\u0004\\d+\u0005)"))
 				{
 					if (seg.Length > 2 && seg[0] == '\u0004' && int.TryParse(seg[1..^1], out int item))
@@ -2314,8 +2343,44 @@ public partial class GameView
 				}
 			}
 			else t.Text = text;
-			body.AddChild(t);
+			// Offline-buffer HTML is usually <button/icon> then the skill name: attach the name to the previous icon row.
+			AttachHtmlTextToPrevIcon(body, t, width);
 		}
+	}
+
+	/// <summary>Icon row for offline-buffer HTML. Names usually come AFTER the icon — see AttachHtmlTextToPrevIcon.</summary>
+	private static void AttachHtmlIconRow(Container body, Control icon, float width, string caption = "", Action? onCaption = null)
+	{
+		var row = new HBoxContainer();
+		row.AddThemeConstantOverride("separation", 8);
+		row.AddChild(icon);
+		if (caption.Length > 0 && onCaption is not null)
+		{
+			var cap = L2Ui.Button(caption, onCaption, Math.Max(80, width - 48));
+			cap.CustomMinimumSize = new Vector2(Math.Max(80, width - 48), 32);
+			cap.Alignment = HorizontalAlignment.Left;
+			cap.ClipText = true;
+			row.AddChild(cap);
+		}
+		body.AddChild(row);
+	}
+
+	/// <summary>If the last child is an icon-only row, put this label on that row (buffer: icon then name).</summary>
+	private static void AttachHtmlTextToPrevIcon(Container body, RichTextLabel text, float width)
+	{
+		if (body.GetChildCount() > 0 && body.GetChild(body.GetChildCount() - 1) is HBoxContainer row
+			&& row.GetChildCount() == 1
+			&& row.GetChild(0) is TextureButton or TextureRect or Button
+			&& text.GetParsedText().Trim() is { Length: > 0 and < 80 } name
+			&& !LooksLikeIconLeaf(name))
+		{
+			text.CustomMinimumSize = new Vector2(Math.Max(80, width - 48), 0);
+			text.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+			text.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+			row.AddChild(text);
+			return;
+		}
+		body.AddChild(text);
 	}
 
 	/// <summary>Last segment of an L2 HTML icon path (`icon.skill0264` → `skill0264`).</summary>
@@ -2325,12 +2390,14 @@ public partial class GameView
 		string leaf = path.Replace('\\', '/').Split('/')[^1];
 		int dot = leaf.LastIndexOf('.');
 		if (dot >= 0) leaf = leaf[(dot + 1)..];
+		// back="icon.skill0264_over" → skill0264
+		leaf = System.Text.RegularExpressions.Regex.Replace(leaf, @"_(over|down)$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 		return LooksLikeIconLeaf(leaf) ? leaf : "";
 	}
 
 	private static bool LooksLikeIconLeaf(string leaf) =>
 		leaf.Length > 0 && (System.Text.RegularExpressions.Regex.IsMatch(leaf, @"^skill\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-			|| leaf.StartsWith("icon", StringComparison.OrdinalIgnoreCase)
+			|| System.Text.RegularExpressions.Regex.IsMatch(leaf, @"^icon\.?skill\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
 			|| leaf.StartsWith("branchsys", StringComparison.OrdinalIgnoreCase)
 			|| leaf.StartsWith("etcitem", StringComparison.OrdinalIgnoreCase)
 			|| leaf.StartsWith("weapon_", StringComparison.OrdinalIgnoreCase)
@@ -2339,10 +2406,25 @@ public partial class GameView
 	private static Texture2D? HtmlIconTexture(string leaf)
 	{
 		if (leaf.Length == 0) return null;
+		leaf = HtmlIconLeaf(leaf.Contains('.') ? leaf : "x." + leaf);
+		if (leaf.Length == 0) return null;
+		string key = leaf.ToLowerInvariant();
+		Texture2D? Try(string rel) => Assets.LoadTexture(rel);
 		if (System.Text.RegularExpressions.Regex.Match(leaf, @"^skill(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
-			&& int.TryParse(m.Groups[1].Value, out int sid)
-			&& SkillIcon(sid) is { } fromTable) return fromTable;
-		return IconFile(leaf) ?? Assets.LoadTexture("icons/" + leaf.ToLowerInvariant() + ".png");
+			&& int.TryParse(m.Groups[1].Value, out int sid))
+		{
+			if (SkillIcon(sid) is { } fromTable) return fromTable;
+			return Try($"icons/skill{sid:D4}.png")
+				?? Try($"icons/{key}.png")
+				?? Try($"sys/buffer_icons/skill{sid:D4}.png")
+				?? Try($"sys/buffer_icons/{key}.png")
+				?? Try($"sys/Icon/skill{sid:D4}.png")
+				?? Try($"sys/Icon/{key}.png");
+		}
+		return IconFile(leaf)
+			?? Try("icons/" + key + ".png")
+			?? Try("sys/buffer_icons/" + key + ".png")
+			?? Try("sys/Icon/" + key + ".png");
 	}
 
 	/// <summary>A piece between links may hold the closing tag of a block opened before the link ([/center],
@@ -2434,6 +2516,16 @@ public partial class GameView
 				case "br" or "br1": sb.Append('\n'); break;
 				case "tr" when !close: sb.Append('\n'); break;
 				case "td" when !close: sb.Append("  "); break;
+				case "img" when !close:
+				{
+					// Offline buffer / NPC HTML: <img src=icon.skill0264 width=32 height=32>
+					string src = Attr("src");
+					string leaf = HtmlIconLeaf(src);
+					if (leaf.Length == 0 && src.Length > 0)
+						leaf = HtmlIconLeaf(src.Contains('.') ? src : "icon." + src);
+					if (leaf.Length > 0) sb.Append($"\u000E{leaf}\u000F");
+					break;
+				}
 				case "center": sb.Append(close ? "[/center]" : "[center]"); break;
 				case "font" when !close:
 					string color = Attr("color");
@@ -2449,7 +2541,10 @@ public partial class GameView
 					string value = Attr("value"), fore = Attr("fore"), back = Attr("back");
 					string iconPath = HtmlIconLeaf(fore.Length > 0 ? fore : back);
 					string label = value.Trim();
-					// Offline buffer / NPC HTML: icon-only buttons (fore="icon.skill0264") — keep the icon key, not the filename as text.
+					// Many offline buffers put the icon leaf in value= (skill0264) with a plain L2UI fore texture.
+					if (iconPath.Length == 0 && LooksLikeIconLeaf(label))
+						iconPath = HtmlIconLeaf(label.Contains('.') ? label : "icon." + label);
+					// Offline buffer / NPC HTML: icon-only buttons — keep the icon key, not the filename as text.
 					if (iconPath.Length > 0 && (label.Length == 0 || LooksLikeIconLeaf(label)))
 						label = "\u000B" + iconPath;
 					else if (iconPath.Length > 0)
@@ -2591,5 +2686,28 @@ public partial class SystemMenu : Panel
 			b.Pressed += () => { close(); press(); };
 			box.AddChild(b);
 		}
+	}
+}
+
+/// <summary>Keeps the inventory paperdoll idle animation looping and slowly turns the char, like the PC client doll.</summary>
+public partial class InventoryPortraitHost : Node3D
+{
+	private ModelAnimator? _anim;
+	private Node3D? _model;
+
+	public void Setup(Node3D model, string stance)
+	{
+		_model = model;
+		_anim = new ModelAnimator(model);
+		_anim.SetStance(stance);
+		_anim.Update(false, false, false);
+	}
+
+	public override void _Process(double delta)
+	{
+		if (_model is null || !GodotObject.IsInstanceValid(_model)) return;
+		_anim?.Update(false, false, false);
+		// Slow turn so the gear and weapon glow read from more than one angle.
+		_model.RotateY((float)(delta * 0.35));
 	}
 }

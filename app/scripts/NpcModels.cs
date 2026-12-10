@@ -258,9 +258,15 @@ public sealed class ModelAnimator
         // Moving wins over sit: a bad Standing byte used to keep sitwait while the pawn slid.
         else if (sitting && !moving) want = _current == "sit" && !_player.IsPlaying() || _current == "sitwait" ? "sitwait" : "sit";
         else want = moving ? (Walking ? "walk" : "run") : fighting ? "atkwait" : "wait";
-        if (want == _current) return;
         string? name = Find(want) ?? (want == "atkwait" ? Find("wait") : null) ?? (want == "run" ? Find("walk") : null)
             ?? (want == "deathwait" ? Find("death") : null) ?? (want == "sitwait" ? Find("sit") : null);
+        if (want == _current)
+        {
+            // Inventory doll / idle clips that are not flagged loop: restart when they stop.
+            if (!_player.IsPlaying() && name is not null && want is "wait" or "atkwait" or "sitwait" or "deathwait")
+                _player.Play(name, 0.05);
+            return;
+        }
         if (name is null)
         {
             _current = want;
