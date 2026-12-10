@@ -468,13 +468,20 @@ public partial class GameView
         if (_sysMsgs is null)
         {
             _sysMsgs = new();
-            string path = Assets.Localized("icons/sysmsg.tsv");
-            if (File.Exists(path))
+            void LoadSys(string path)
+            {
+                if (!File.Exists(path)) return;
                 foreach (var line in File.ReadLines(path))
                 {
                     var p = line.Split('\t');
                     if (p.Length >= 3 && int.TryParse(p[0], out int mid)) _sysMsgs[mid] = (p[1].Replace("\\n", "\n"), "#" + p[2]);
                 }
+            }
+            // Prefer device assets (AssetSync / adb push). EN UI must not fall back to the RU sysmsg.tsv.
+            string path = Assets.Localized("icons/sysmsg.tsv");
+            LoadSys(path);
+            if (_sysMsgs.Count == 0 && GameSettings.Language == "en")
+                LoadSys(ProjectSettings.GlobalizePath("res://data/sysmsg.en.tsv"));
         }
         string Arg(object a) => a switch
         {

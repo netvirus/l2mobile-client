@@ -398,6 +398,13 @@ public sealed class GameClient : IDisposable
                 throw new GameException(disconnectReason is { Length: > 0 }
                     ? $"no UserInfo after EnterWorld (disconnected: {disconnectReason})"
                     : "no UserInfo within 30 s after EnterWorld");
+            // GF87: re-ask bag/skills in case the first S→C lists arrived before handlers were ready
+            // or were dropped on a previous layout mismatch.
+            if (IsGf87)
+            {
+                try { RequestItemList(); } catch (Exception) { }
+                try { RequestSkillList(); } catch (Exception) { }
+            }
         }
         finally { Disconnected -= OnDisc; }
     }
@@ -577,6 +584,8 @@ public sealed class GameClient : IDisposable
     /// <summary>RequestQuestNPCLogList (D0:7D 'd'): the monsters a quest counts kills of; the answer is ExQuestNpcLogList (FE:C5).</summary>
     /// <summary>RequestItemList (0x14): the server sends the whole bag again, ItemList and the quest items' own ExQuestItemList.</summary>
     public void RequestItemList() => Send(new PacketWriter(0x14).ToArray());
+    /// <summary>RequestSkillList (0x50): GF/CT2 refreshes SkillList after enter when the first push was missed.</summary>
+    public void RequestSkillList() => Send(new PacketWriter(0x50).ToArray());
     public void QuestNpcLog(int quest) => Send(new PacketWriter(0xD0).H(0x7D).D(quest).ToArray());
     public void DestroyQuest(int quest) => Send(new PacketWriter(0x63).D(quest).ToArray());
 

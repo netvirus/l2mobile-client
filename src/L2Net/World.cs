@@ -792,9 +792,18 @@ public sealed class World
                 lock (Sync) MailLists = ($"{p.Name}: {e.Message}", MailLists.Version + 1);
             }
         }
-        // UserInfo must still enter the world on GF87 even when the GoD-copied schema is !Ok
-        // ("too short" / leftover bytes). Without this, EnterWorld times out after CharacterSelected.
-        if (!p.Ok && p.Name is not ("Say2" or "UserInfo") && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID"))) return;
+        // GF87: allow partial decode through for the enter-world critical set. Schemas are CT2-aligned,
+        // but leftover/short still happens on server variants — dropping them leaves an empty world.
+        if (!p.Ok)
+        {
+            bool allowPartial = p.Name is "Say2" or "UserInfo" or "ItemList" or "InventoryUpdate"
+                or "SkillList" or "NpcInfo" or "CharInfo" or "ShortCutInit" or "StatusUpdate"
+                or "AbnormalStatusUpdate" or "QuestList";
+            if (!allowPartial && !(p.Name.StartsWith("PartySmallWindow") && p.Fields.ContainsKey("Object ID")))
+                return;
+            if (allowPartial && p.Name is not "Say2" and not "UserInfo")
+                DebugLog?.Invoke($"{p.Name} layout mismatch ({p.Error}); applying partial fields");
+        }
         var f = p.Fields;
         lock (Sync)
         {
@@ -824,6 +833,10 @@ public sealed class World
                     Me.Hp = I(f, "HP"); Me.MaxHp = I(f, "Max HP");
                     Me.Mp = I(f, "MP"); Me.MaxMp = I(f, "Max MP");
                     Me.Cp = I(f, "CP"); Me.MaxCp = I(f, "Max CP");
+                    // GF layout mismatch used to leave Max MP=0 while MP came from StatusUpdate.
+                    if (Me.MaxMp <= 0 && Me.Mp > 0) Me.MaxMp = Me.Mp;
+                    if (Me.MaxHp <= 0 && Me.Hp > 0) Me.MaxHp = Me.Hp;
+                    if (Me.MaxCp <= 0 && Me.Cp > 0) Me.MaxCp = Me.Cp;
                     Me.Sp = I(f, "SP"); Me.Xp = p.Long("XP");
                     Me.Class = I(f, "Class"); Me.Race = I(f, "Race"); Me.Sex = I(f, "Sex");
                     Me.FullRunSpeed = Math.Max(1, I(f, "Run speed") * Math.Max(0.1, p.Dbl("Move mult")));

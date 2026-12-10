@@ -899,17 +899,18 @@ public partial class Main : Node
         _reconnectAttempts++;
         if (_game is null)
         {
-            var box = NewScreen("Переподключение");
+            var box = NewScreen(Lang.T("Переподключение"));
             string attempt = Lang.English
                 ? $"Attempt {_reconnectAttempts} of {ReconnectTries}: {reason}"
                 : $"Попытка {_reconnectAttempts} из {ReconnectTries}: {reason}";
             box.AddChild(L2Ui.Label(attempt, L2Ui.Font).With(l => { l.AutowrapMode = TextServer.AutowrapMode.WordSmart; l.CustomMinimumSize = new Vector2(270, 0); }));
-            var cancel = L2Ui.Button("Отмена", () => { }, 270);
+            var cancel = L2Ui.Button(Lang.T("Отмена"), () => { }, 270);
             cancel.Pressed += () => { _reconnectAttempts = 1000; ShowLogin(""); };
             box.AddChild(cancel);
         }
-        // the client tries again every 5 s, 10 times, entering the same character
-        await ToSignal(GetTree().CreateTimer(ReconnectDelay), SceneTreeTimer.SignalName.Timeout);
+        // Give AuthD time to erase the account map after Kick/broken pipe (PlayOk reason 1).
+        double delay = _protocol is "87" or "gf87" ? Math.Max(ReconnectDelay, 8.0) : ReconnectDelay;
+        await ToSignal(GetTree().CreateTimer(delay), SceneTreeTimer.SignalName.Timeout);
         if (_reconnectAttempts >= 1000 || _leaving) return;
         _game?.QueueFree();
         _game = null;
